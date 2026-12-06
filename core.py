@@ -132,12 +132,22 @@ class Banco:
         self.commit()
 
 
+VERSAO_TABELAS = 3  # aumente sempre que mudar _schema / criar_tabelas
+
+
+def garantir_tabelas(conn):
+    """Cria/atualiza as tabelas se esta conexão ainda não fez isso nesta versão do código.
+    Necessário porque o Streamlit reaproveita a conexão entre atualizações do app."""
+    if getattr(conn, "versao_tabelas", None) != VERSAO_TABELAS:
+        conn.criar_tabelas()
+        conn.versao_tabelas = VERSAO_TABELAS
+    return conn
+
+
 def conectar(path=None, url=None):
     """Postgres se houver URL (parâmetro ou variável DATABASE_URL); senão SQLite local."""
     url = url or os.environ.get("DATABASE_URL")
-    b = Banco(url=url, path=path)
-    b.criar_tabelas()
-    return b
+    return garantir_tabelas(Banco(url=url, path=path))
 
 
 # --------------------------------------------------------------------------- importação

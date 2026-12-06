@@ -71,7 +71,7 @@ def _banco():
     return core.conectar(url=url)
 
 
-conn = _banco()
+conn = core.garantir_tabelas(_banco())  # cria tabelas novas mesmo com a conexão antiga reaproveitada
 st.sidebar.caption("🗄️ Banco: nuvem (Postgres)" if conn.pg else "🗄️ Banco: arquivo local (SQLite)")
 
 
