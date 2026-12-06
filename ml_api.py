@@ -33,6 +33,7 @@ AUTH = "https://auth.mercadolivre.com.br/authorization"
 BRT = timezone(timedelta(hours=-3))  # o Brasil não tem horário de verão desde 2019
 TOKENS = "ml_tokens"
 CONTA = "ml_conta"
+FOTOS = "ml_fotos"
 STATE = "ml_oauth_state"
 VALIDADE_STATE = 15 * 60
 
@@ -181,6 +182,39 @@ def conta_salva(conn, cfg=None):
         except Exception:
             return None
     return None
+
+
+# --------------------------------------------------------------------------- fotos dos anúncios
+def fotos_salvas(conn):
+    f = core.ler_config(conn, FOTOS)
+    return json.loads(f) if f else {}
+
+
+def fotos_anuncios(conn, cfg, ids, buscar=True):
+    """{id_do_anúncio: url_da_miniatura}. Usa as fotos guardadas no banco e, se 'buscar', consulta no ML
+    só as que faltam (20 por chamada). Anúncio sem foto ou que deu erro fica com '' para não repetir."""
+    salvas = fotos_salvas(conn)
+    faltam = sorted({str(i) for i in ids if i and str(i).startswith("MLB")} - set(salvas))
+    if buscar and faltam and tokens(conn):
+        cli = Cliente(conn, cfg)
+        novas = {}
+        for i in range(0, len(faltam), 20):
+            lote = faltam[i:i + 20]
+            try:
+                r = cli.get("/items", {"ids": ",".join(lote), "attributes": "id,thumbnail,secure_thumbnail"})
+            except ErroML:
+                break  # tenta de novo numa próxima vez
+            for x in r if isinstance(r, list) else []:
+                b = x.get("body") or {}
+                if x.get("code") == 200 and b.get("id"):
+                    url = b.get("secure_thumbnail") or b.get("thumbnail") or ""
+                    novas[b["id"]] = url.replace("http://", "https://", 1)
+            for item in lote:  # sem resposta para o item: marca como sem foto
+                novas.setdefault(item, "")
+        if novas:
+            salvas.update(novas)
+            core.gravar_config(conn, FOTOS, json.dumps(salvas))
+    return {k: v for k, v in salvas.items() if v}
 
 
 # --------------------------------------------------------------------------- pedidos

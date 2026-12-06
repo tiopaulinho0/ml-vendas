@@ -433,6 +433,14 @@ def skus_sem_custo(v):
     return g.drop(columns="titulo").sort_values("vendas", ascending=False).reset_index(drop=True)
 
 
+def anuncio_por_sku(v):
+    """{sku: número do anúncio (MLB...) da venda mais recente do SKU}."""
+    if v.empty or "anuncio" not in v.columns:
+        return {}
+    d = v[v["anuncio"].fillna("").astype(str).str.startswith("MLB")].sort_values("data_dt")
+    return d.groupby("sku")["anuncio"].last().to_dict()
+
+
 def nomes_produtos(v):
     return v.sort_values("data_dt").groupby("sku")["titulo"].last().str.slice(0, 60).to_dict() if not v.empty else {}
 

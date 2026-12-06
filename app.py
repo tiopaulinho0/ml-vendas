@@ -10,133 +10,14 @@ import streamlit as st
 import auth
 import core
 import ml_api
+import ui
 
 st.set_page_config(page_title="Vendas Mercado Livre", page_icon="📦", layout="wide")
 
-# ------------------------------------------------------------------ visual
-# Cores e fonte do tema ficam em .streamlit/config.toml; aqui só os detalhes de layout.
-AMARELO, AZUL, VERDE, TEXTO, TEXTO2 = "#FFE600", "#3483FA", "#00A650", "#333333", "#666666"
-VERDE_FUNDO, AZUL_FUNDO = "#00873F", "#2968C8"  # versões escuras para fundo com texto branco (contraste >= 4.5)
-st.markdown(f"""
-<style>
-[data-testid="stHeader"] {{background: {AMARELO};}}
-.block-container {{padding-top: 3.6rem; max-width: 1400px;}}
-h1, h2, h3 {{letter-spacing: -0.01em;}}
-.topo {{background: {AMARELO}; color: {TEXTO}; border-radius: 10px; padding: 14px 20px; margin: 0 0 18px 0;
-        display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.10);}}
-.topo .t {{font-size: 1.6rem; font-weight: 800;}}
-.topo .s {{font-size: 0.95rem; color: {TEXTO}; opacity: 0.8;}}
-[data-testid="stSidebar"] {{border-right: 1px solid #E0E0E0;}}
-[data-testid="stSidebar"] [data-testid="stRadio"] label p {{font-size: 1rem;}}
-.cards {{display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 6px 0 18px 0;}}
-@media (max-width: 1100px) {{.cards {{grid-template-columns: repeat(3, minmax(0, 1fr));}}}}
-@media (max-width: 640px)  {{.cards {{grid-template-columns: repeat(2, minmax(0, 1fr));}}}}
-.card {{background: #FFFFFF; color: {TEXTO}; border-radius: 10px; padding: 14px 16px;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.12); border-left: 4px solid transparent;}}
-.card.destaque {{border-left-color: {AZUL};}}
-.card .rot {{font-size: 0.80rem; color: {TEXTO2}; margin-bottom: 4px; white-space: nowrap; overflow: hidden;
-             text-overflow: ellipsis;}}
-.card .val {{font-size: 1.5rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums;
-             white-space: nowrap;}}
-.card .sub {{font-size: 0.78rem; color: {TEXTO2}; margin-top: 4px;}}
-.mostrando {{font-size: 0.95rem; color: {TEXTO}; margin: 2px 0 6px 0;}}
-.mostrando b {{background: #FFF7B3; padding: 1px 6px; border-radius: 4px;}}
-[data-testid="stVegaLiteChart"] {{background: #FFFFFF; border-radius: 10px; padding: 8px 6px 2px 6px;
-                                 box-shadow: 0 1px 2px rgba(0,0,0,0.12);}}
-.hero {{background: {VERDE_FUNDO}; color: #FFFFFF; border-radius: 10px; padding: 16px 20px; margin: 4px 0 14px 0;
-         text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,0.12);}}
-.hero .v {{font-size: 2.2rem; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums;}}
-.hero .r {{font-size: 0.95rem; font-weight: 600;}}
-.hero .x {{font-size: 0.82rem; opacity: 0.92; margin-top: 2px;}}
-.rk {{background: #FFFFFF; border-radius: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.12); overflow: auto;
-       max-height: 640px;}}
-.rk table {{width: 100%; border-collapse: collapse; font-size: 0.88rem; color: {TEXTO};}}
-.rk th {{position: sticky; top: 0; background: #FAFAFA; text-align: left; font-weight: 700; color: {TEXTO2};
-         padding: 9px 10px; border-bottom: 1px solid #E6E6E6; white-space: nowrap; z-index: 1;}}
-.rk td {{padding: 7px 10px; border-bottom: 1px solid #F0F0F0; white-space: nowrap;}}
-.rk td.n, .rk th.n {{text-align: right; font-variant-numeric: tabular-nums;}}
-.rk td.t {{white-space: normal; min-width: 220px; max-width: 420px;}}
-.rk tr:hover td {{background: #FFFBD6;}}
-.pos {{display: inline-block; min-width: 30px; text-align: center; border-radius: 6px; padding: 2px 6px;
-       font-weight: 800; font-size: 0.8rem;}}
-.pos.A {{background: {VERDE_FUNDO}; color: #FFFFFF;}}
-.pos.B {{background: {AZUL_FUNDO}; color: #FFFFFF;}}
-.pos.C {{background: #E3E3E3; color: {TEXTO};}}
-.barra {{background: #EFEFEF; border-radius: 4px; height: 8px; width: 90px; display: inline-block;
-         vertical-align: middle; margin-right: 6px;}}
-.barra i {{display: block; height: 8px; border-radius: 4px; background: {AZUL};}}
-.legenda-abc {{font-size: 0.82rem; color: {TEXTO2}; margin: 2px 0 10px 0;}}
-.legenda-abc .pos {{margin: 0 3px 0 10px;}}
-/* ---- barra lateral: marca e menu */
-[data-testid="stSidebar"] {{background: #FFFFFF;}}
-.marca {{display: flex; align-items: center; gap: 10px; padding: 4px 4px 14px 4px; margin-bottom: 6px;
-          border-bottom: 1px solid #EEEEEE;}}
-.marca .ico {{width: 38px; height: 38px; border-radius: 10px; background: {AMARELO}; display: flex;
-              align-items: center; justify-content: center; font-size: 1.25rem;}}
-.marca .n {{font-weight: 800; font-size: 1.05rem; color: {TEXTO}; line-height: 1.1;}}
-.marca .d {{font-size: 0.75rem; color: {TEXTO2};}}
-/* menu: botões com a classe st-key-nav_N (fixa, definida pelo key do botão) */
-[class*="st-key-nav_"] {{margin-bottom: -10px;}}
-[class*="st-key-nav_"] button {{width: 100%; justify-content: flex-start; text-align: left; padding: 8px 12px;
-    min-height: 40px; border-radius: 8px; border: none; background: transparent; color: {TEXTO};
-    box-shadow: none; transition: background 0.12s ease;}}
-[class*="st-key-nav_"] button > div, [class*="st-key-nav_"] button p {{justify-content: flex-start; text-align: left;
-    width: 100%; font-size: 0.98rem; color: {TEXTO};}}
-[class*="st-key-nav_"] button:hover {{background: #F5F5F5; color: {TEXTO};}}
-[class*="st-key-nav_"] button:focus:not(:active) {{color: {TEXTO}; border: none;}}
-[class*="st-key-nav_"] button[kind="primary"],
-[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] {{background: #FFF6B8;
-    box-shadow: inset 3px 0 0 {AZUL};}}
-[class*="st-key-nav_"] button[kind="primary"] p,
-[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] p {{font-weight: 700;}}
-/* ---- topo: contas conectadas */
-.topo {{justify-content: space-between; align-items: center;}}
-.topo .contas {{display: flex; gap: 18px; flex-wrap: wrap; align-items: center;}}
-.topo .conta {{display: flex; align-items: center; gap: 8px;}}
-.topo .nome {{font-size: 1.5rem; font-weight: 800; letter-spacing: -0.01em;}}
-.topo .chip {{font-size: 0.72rem; font-weight: 700; background: {TEXTO}; color: {AMARELO}; border-radius: 999px;
-              padding: 3px 9px; white-space: nowrap;}}
-.topo .chip.off {{background: rgba(0,0,0,0.12); color: {TEXTO};}}
-.topo .pag {{font-size: 0.95rem; font-weight: 600; opacity: 0.8;}}
-</style>
-""", unsafe_allow_html=True)
-
-
-def topo(contas, pagina_atual=""):
-    """Faixa amarela do topo com as contas de marketplace conectadas e a página atual.
-    contas = [(marketplace, nome_da_conta)]."""
-    if contas:
-        itens = "".join(f'<span class="conta"><span class="nome">{html.escape(str(n))}</span>'
-                        f'<span class="chip">{html.escape(m)}</span></span>' for m, n in contas)
-    else:
-        itens = ('<span class="conta"><span class="nome">DUO Utilidades</span>'
-                 '<span class="chip off">nenhum marketplace conectado</span></span>')
-    st.markdown(f'<div class="topo"><div class="contas">{itens}</div>'
-                f'<div class="pag">{html.escape(pagina_atual)}</div></div>', unsafe_allow_html=True)
-
-
-def brl(x, casas=2):
-    """R$ 1.234,56 (formato brasileiro)."""
-    if x is None or pd.isna(x):
-        return "—"
-    s = f"{abs(float(x)):,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"{'-' if float(x) < 0 else ''}R$ {s}"
-
-
-def num(x):
-    return f"{int(x):,}".replace(",", ".")
-
-
-def pct(x):
-    return "—" if x is None or pd.isna(x) else f"{float(x):.1f}%".replace(".", ",")
-
-
-def cartoes(itens):
-    """itens = [(rótulo, valor, subtítulo, destaque?)] → grade de cartões."""
-    h = "".join(f'<div class="card{" destaque" if d else ""}"><div class="rot">{r}</div>'
-                f'<div class="val">{v}</div><div class="sub">{s or "&nbsp;"}</div></div>' for r, v, s, d in itens)
-    st.markdown(f'<div class="cards">{h}</div>', unsafe_allow_html=True)
+# ------------------------------------------------------------------ visual (ui.py)
+ui.estilo()
+brl, num, pct, cartoes = ui.brl, ui.num, ui.pct, ui.cartoes
+AZUL, VERDE, TEXTO, TEXTO2 = ui.AZUL, ui.VERDE, ui.TEXTO, ui.TEXTO2
 
 
 auth.exigir_login()  # nada abaixo roda sem login
@@ -194,22 +75,19 @@ LABELS = {"periodo": "Período", "sku": "SKU", "produto": "Produto", "vendas": "
           "custo": "Custo dos produtos", "imposto": "Imposto", "perdas_canceladas": "Perdas em canceladas",
           "lucro": "Lucro antes da publicidade", "publicidade": "Publicidade", "lucro_final": "Lucro",
           "margem": "Margem %", "tacos": "TACoS %", "canceladas": "Canceladas", "sem_custo": "Sem custo ⚠️"}
-CONTAGENS = ("vendas", "unidades", "canceladas", "sem_custo")
-PERCENTUAIS = ("margem", "tacos")
 
-
-def cfg(df):
-    out = {}
-    for c in df.columns:
-        if c in CONTAGENS:
-            out[c] = st.column_config.NumberColumn(LABELS[c], format="%d")
-        elif c in PERCENTUAIS:
-            out[c] = st.column_config.NumberColumn(LABELS[c], format="%.1f%%")
-        elif c in LABELS and c not in ("periodo", "sku", "produto"):
-            out[c] = st.column_config.NumberColumn(LABELS[c], format="R$ %.2f")
-        elif c in LABELS:
-            out[c] = st.column_config.TextColumn(LABELS[c])
-    return out
+def fotos_por_sku(skus=None):
+    """{sku: url da miniatura}. Consulta o Mercado Livre no máximo uma vez por sessão; depois usa o banco."""
+    anuncios = core.anuncio_por_sku(v)  # busca as fotos de todos os produtos de uma vez
+    buscar = bool(CFG_ML) and not st.session_state.get("fotos_buscadas")
+    try:
+        f = ml_api.fotos_anuncios(conn, CFG_ML, anuncios.values(), buscar=buscar)
+    except Exception:
+        f = ml_api.fotos_salvas(conn)
+    if buscar:
+        st.session_state["fotos_buscadas"] = True
+    escolhidos = None if skus is None else set(skus)
+    return {s: f[a] for s, a in anuncios.items() if f.get(a) and (escolhidos is None or s in escolhidos)}
 
 
 def avisar(msg):
@@ -252,7 +130,8 @@ _ml = ml_api.conta_salva(conn, None if st.session_state.get("ml_conta_tentou") e
 st.session_state["ml_conta_tentou"] = True
 if _ml and _ml.get("apelido"):
     contas.append(("Mercado Livre", _ml["apelido"]))
-topo(contas, pagina)
+ui.topo(contas, pagina, ui.texto_atualizado(core.ler_config(conn, "ml_ultima_sincronizacao"),
+                                             v["dia"].max() if not v.empty else None))
 
 if "aviso" in st.session_state:
     st.success(st.session_state.pop("aviso"))
@@ -318,7 +197,7 @@ elif pagina == "Custos":
             show = imps.copy()
             show["Vale a partir de"] = pd.to_datetime(show["vigencia_inicio"]).dt.strftime("%d/%m/%Y")
             show["Alíquota"] = show["aliquota"].map(pct)
-            st.dataframe(show[["Vale a partir de", "Alíquota"]], hide_index=True)
+            ui.tabela(show, ["Vale a partir de", "Alíquota"], {}, {}, altura=300)
             rid = st.selectbox("Remover uma alíquota", imps["id"], format_func=lambda i: (
                 f"{show.loc[show['id'] == i, 'Vale a partir de'].iloc[0]} — {show.loc[show['id'] == i, 'Alíquota'].iloc[0]}"))
             if st.button("Remover alíquota"):
@@ -358,8 +237,8 @@ elif pagina == "Custos":
             show = pub.copy()
             show["Mês"] = show["mes"].str[5:] + "/" + show["mes"].str[:4]
             show["Aplicado a"] = show["sku"].map(lambda s: "Conta inteira" if s == "" else f"{s} — {nomes.get(s, '')[:40]}")
-            st.dataframe(show[["Mês", "Aplicado a", "valor"]], hide_index=True, width="stretch",
-                         column_config={"valor": st.column_config.NumberColumn("Valor", format="R$ %.2f")})
+            ui.tabela(show, ["Mês", "Aplicado a", "valor"], {"valor": "Valor"},
+                      {"Mês": "txt", "Aplicado a": "longo", "valor": "brl"}, altura=360)
             por_mes = pub.groupby("mes")["valor"].sum().sort_index(ascending=False)
             st.caption("Total por mês: " + " · ".join(f"{m[5:]}/{m[:4]}: {brl(x)}" for m, x in por_mes.items()))
             rid = st.selectbox("Remover um lançamento", pub["id"], format_func=lambda i: (
@@ -407,11 +286,12 @@ elif pagina == "Custos":
                                         alteracoes=("id", "count")).reset_index()
         atual["produto"] = atual["sku"].map(nomes)
         atual["desde"] = pd.to_datetime(atual["desde"]).dt.date
-        st.dataframe(atual[["sku", "produto", "custo", "desde", "alteracoes"]], hide_index=True,
-                     width="stretch",
-                     column_config={"sku": "SKU", "produto": "Produto", "desde": "Vigente desde",
-                                    "alteracoes": "Nº de registros",
-                                    "custo": st.column_config.NumberColumn("Custo atual", format="R$ %.2f")})
+        atual["desde"] = atual["desde"].map(ui.data_br)
+        ui.tabela(atual, ["sku", "produto", "custo", "desde", "alteracoes"],
+                  {"sku": "SKU", "produto": "Produto", "custo": "Custo atual", "desde": "Vigente desde",
+                   "alteracoes": "Nº de registros"},
+                  {"sku": "sku", "produto": "longo", "custo": "brl", "desde": "txt", "alteracoes": "num"},
+                  fotos=fotos_por_sku(), altura=420)
 
     st.subheader("Alterar custo de um SKU")
     sku = st.selectbox("SKU", sorted(v["sku"].unique()), format_func=lambda s: f"{s} — {nomes.get(s, '')[:45]}")
@@ -441,18 +321,17 @@ elif pagina == "Custos":
             core.substituir_historico(conn, sku, novo, vig)
         else:
             core.salvar_custo(conn, sku, novo, vig)
-        avisar(f"Custo de {sku} salvo: R$ {novo:.2f} a partir de {vig:%d/%m/%Y}.")
+        avisar(f"Custo de {sku} salvo: {brl(novo)} a partir de {vig:%d/%m/%Y}.")
 
     if not h.empty:
         with st.expander("Histórico de custos deste SKU"):
             show = h.copy()
             show["vigencia_inicio"] = pd.to_datetime(show["vigencia_inicio"]).dt.strftime("%d/%m/%Y")
-            st.dataframe(show[["vigencia_inicio", "custo"]].rename(columns={"vigencia_inicio": "Vale a partir de",
-                                                                              "custo": "Custo (R$)"}),
-                         hide_index=True)
+            ui.tabela(show, ["vigencia_inicio", "custo"], {"vigencia_inicio": "Vale a partir de", "custo": "Custo"},
+                      {"vigencia_inicio": "txt", "custo": "brl"}, altura=300)
             rid = st.selectbox("Remover um registro", h["id"], format_func=lambda i: (
                 f"{pd.to_datetime(h.loc[h['id'] == i, 'vigencia_inicio'].iloc[0]):%d/%m/%Y} — "
-                f"R$ {h.loc[h['id'] == i, 'custo'].iloc[0]:.2f}"))
+                f"{brl(h.loc[h['id'] == i, 'custo'].iloc[0])}"))
             if st.button("Remover registro"):
                 core.apagar_custo(conn, rid)
                 avisar("Registro removido.")
@@ -605,9 +484,9 @@ elif pagina == "Calculadora de preço":
     tab = pd.concat([tab, pd.DataFrame([{"Item": "Lucro por unidade", "Valor": sim["lucro"],
                                          "% do preço": sim["margem"]}])], ignore_index=True)
     tab = tab[(tab["Valor"].round(2) != 0) | tab["Item"].isin(["Preço de venda", "Lucro por unidade"])]
-    st.dataframe(tab, hide_index=True, width="stretch", column_config={
-        "Valor": st.column_config.NumberColumn("Valor (R$)", format="R$ %.2f"),
-        "% do preço": st.column_config.NumberColumn("% do preço", format="%.1f%%")})
+    tab = pd.concat([tab.iloc[[-1]], tab.iloc[:-1]], ignore_index=True)  # lucro em destaque no topo
+    ui.tabela(tab, ["Item", "Valor", "% do preço"], {}, {"Item": "txt", "Valor": "res", "% do preço": "pctres"},
+              total=True, altura=420)
     (st.success if sim["lucro"] > 0 else st.error)(
         f"Vendendo a **{brl(preco)}** sobra **{brl(sim['lucro'])}** por unidade (margem de **{pct(sim['margem'])}**).")
 
@@ -616,12 +495,11 @@ elif pagina == "Ranking de produtos":
     if v.empty:
         st.info("Nenhuma venda ainda. Vá em **Importar vendas** e envie a planilha do Mercado Livre.")
         st.stop()
-    faixa = st.date_input("Período", value=(v["dia"].min().date(), v["dia"].max().date()), format="DD/MM/YYYY",
-                          key="rk_periodo")
-    if not isinstance(faixa, (tuple, list)) or len(faixa) != 2:
+    per = ui.filtro_periodo(v)
+    if per is None:
         st.info("Escolha a data final do período.")
         st.stop()
-    ini, fim = pd.Timestamp(faixa[0]), pd.Timestamp(faixa[1])
+    ini, fim = per
     v_per = v[(v["dia"] >= ini) & (v["dia"] <= fim)]
     if v_per.empty:
         st.warning("Sem vendas nesse período.")
@@ -640,7 +518,7 @@ elif pagina == "Ranking de produtos":
         st.stop()
 
     t = core.totais_conta(v_per, float(pr["publicidade"].sum()))
-    periodo_txt = f"{ini:%d/%m/%Y} a {fim:%d/%m/%Y}"
+    periodo_txt = f"{ui.data_br(ini)} a {ui.data_br(fim)}"
     hero = {"lucro": (brl(t["lucro_final"]), "Lucro total do período", f"depois de custos, tarifas, frete, imposto e publicidade"),
             "margem": (pct(t["margem"]), "Margem média da conta", "lucro ÷ receita das vendas com custo"),
             "unidades": (num(t["unidades"]), "Unidades vendidas", f"{num(t['vendas'])} vendas efetivas"),
@@ -659,6 +537,7 @@ elif pagina == "Ranking de produtos":
         unsafe_allow_html=True)
 
     destaque = {"lucro": "lucro_final", "margem": "margem", "unidades": "unidades", "receita": "receita"}[crit]
+    fotos = fotos_por_sku()
     linhas = []
     for x in r.itertuples():
         sem = " ⚠️" if x.sem_custo else ""
@@ -666,15 +545,20 @@ elif pagina == "Ranking de produtos":
             "unidades": num(x.unidades), "preco_medio": brl(x.preco_medio), "receita": brl(x.receita),
             "lucro_final": brl(x.lucro_final) + sem, "margem": pct(x.margem), "publicidade": brl(x.publicidade),
         }
-        tds = "".join(f'<td class="n">{"<b>" + cel[c] + "</b>" if c == destaque else cel[c]}</td>'
+        neg = {"lucro_final": x.lucro_final < 0, "margem": (x.margem or 0) < 0}
+        tds = "".join(f'<td class="n{" neg" if neg.get(c) else ""}{" b" if c == destaque else ""}">{cel[c]}</td>'
                       for c in ("unidades", "preco_medio", "receita", "publicidade", "lucro_final", "margem"))
+        foto = fotos.get(x.sku)
+        img = (f'<img class="foto" src="{html.escape(foto, quote=True)}" alt="" loading="lazy">' if foto
+               else '<span class="foto vazia"></span>')
         linhas.append(
             f'<tr><td><span class="pos {x.curva}">{x.posicao}º</span></td>'
-            f'<td>{html.escape(str(x.sku))}</td><td class="t">{html.escape(nomes.get(x.sku, ""))}</td>{tds}'
+            f'<td><span class="sku">{img}{html.escape(str(x.sku))}</span></td>'
+            f'<td class="t">{html.escape(nomes.get(x.sku, ""))}</td>{tds}'
             f'<td class="n"><span class="barra"><i style="width:{min(max(x.participacao, 0), 100):.1f}%"></i></span>'
             f'{pct(x.participacao)}</td></tr>')
     st.markdown(
-        '<div class="rk"><table><thead><tr><th>Posição</th><th>SKU</th><th>Produto</th><th class="n">Unidades</th>'
+        '<div class="tb" style="max-height:640px"><table><thead><tr><th>Posição</th><th>SKU</th><th>Produto</th><th class="n">Unidades</th>'
         '<th class="n">Preço médio</th><th class="n">Receita</th><th class="n">Publicidade</th><th class="n">Lucro</th>'
         f'<th class="n">Margem</th><th class="n">Participação</th></tr></thead><tbody>{"".join(linhas)}</tbody>'
         '</table></div>', unsafe_allow_html=True)
@@ -713,77 +597,86 @@ elif pagina == "Vendas":
         d = d[d["sku"].isin(skus)]
     d["frete"] = d["frete_recebido"] + d["tarifa_envio"]
     d["origem"] = d["origem"].fillna("excel").map({"excel": "Excel", "api": "API (estimativa)"}).fillna("Excel")
-    cols = ["data_dt", "venda", "sku", "unidades", "estado", "situacao", "receita", "tarifa_venda", "frete",
-            "ajustes", "total", "custo_total", "lucro", "origem"]
-    st.dataframe(d[cols], hide_index=True, width="stretch", column_config={
-        "origem": "Origem",
-        "data_dt": st.column_config.DatetimeColumn("Data", format="DD/MM/YYYY HH:mm"), "venda": "Nº da venda",
-        "sku": "SKU", "unidades": "Un.", "estado": "Estado", "situacao": "Situação",
-        "receita": st.column_config.NumberColumn("Receita", format="R$ %.2f"),
-        "tarifa_venda": st.column_config.NumberColumn("Tarifa", format="R$ %.2f"),
-        "frete": st.column_config.NumberColumn("Frete (líq.)", format="R$ %.2f"),
-        "ajustes": st.column_config.NumberColumn("Bônus/ajustes", format="R$ %.2f"),
-        "total": st.column_config.NumberColumn("Líquido ML", format="R$ %.2f"),
-        "custo_total": st.column_config.NumberColumn("Custo", format="R$ %.2f"),
-        "lucro": st.column_config.NumberColumn("Lucro", format="R$ %.2f")})
-    st.caption(f"{len(d)} linhas")
+    d = d.sort_values("data_dt", ascending=False)
+    moeda = {"receita": "Receita", "tarifa_venda": "Tarifa", "frete": "Frete (líq.)", "ajustes": "Bônus/ajustes",
+             "total": "Líquido ML", "custo_total": "Custo", "lucro": "Lucro"}
+    tab = pd.DataFrame({"Data": d["data_dt"].dt.strftime("%d/%m/%Y %H:%M"), "Nº da venda": d["venda"],
+                        "SKU": d["sku"], "Un.": d["unidades"], "Estado": d["estado"], "Situação": d["situacao"]})
+    for c, rot in moeda.items():
+        tab[rot] = d[c].map(brl)
+    tab["Origem"] = d["origem"]
+    st.dataframe(tab, hide_index=True, width="stretch", height=560)
+    c1, c2, c3 = st.columns(3)
+    ef = d[~d["cancelada"]]
+    c1.markdown(f"**{num(len(d))}** linhas")
+    c2.markdown(f"Receita efetiva: **{brl(ef['receita'].sum())}**")
+    c3.markdown(f"Lucro (com custo): **{brl(d['lucro'].sum())}**")
 
 # ------------------------------------------------------------------ relatórios
 else:
     if v.empty:
         st.info("Nenhuma venda ainda. Vá em **Importar vendas** e envie a planilha do Mercado Livre.")
         st.stop()
-    c1, c2, c3 = st.columns([1.4, 1.6, 3])
-    faixa = c1.date_input("Período", value=(v["dia"].min().date(), v["dia"].max().date()), format="DD/MM/YYYY")
-    freq = c2.radio("Agrupar por", ["Diário", "Semanal", "Mensal"], index=2, horizontal=True)
-    skus_sel = c3.multiselect("Produtos", sorted(v["sku"].unique()), placeholder="Todos os produtos (conta inteira)",
-                              format_func=lambda s: f"{s} — {nomes.get(s, '')[:40]}")
-    if not isinstance(faixa, (tuple, list)) or len(faixa) != 2:
+    per = ui.filtro_periodo(v)
+    c1, c2 = st.columns([1.3, 3])
+    freq = c1.radio("Agrupar por", ["Diário", "Semanal", "Mensal"], index=2, horizontal=True, key="rel_freq")
+    skus_sel = c2.multiselect("Produtos", sorted(v["sku"].unique()), placeholder="Todos os produtos (conta inteira)",
+                              format_func=lambda s: f"{s} — {nomes.get(s, '')[:40]}", key="rel_skus")
+    if per is None:
         st.info("Escolha a data final do período.")
         st.stop()
-    ini, fim = pd.Timestamp(faixa[0]), pd.Timestamp(faixa[1])
-    v_per = v[(v["dia"] >= ini) & (v["dia"] <= fim)]
-    # a publicidade da conta inteira é dividida pela receita de TODOS os produtos, mesmo com filtro
+    ini, fim = per
     pub = core.listar_publicidade(conn)
-    pr = core.publicidade_rateada(pub, v_per, ini, fim, freq)
-    vf = v_per
-    if skus_sel:
-        vf = v_per[v_per["sku"].isin(skus_sel)]
-        pr = pr[pr["sku"].isin(skus_sel)]
-    # ranking e cartões usam o mesmo rateio da tabela por período (os números sempre batem)
-    pr_rank = pr.groupby("sku", as_index=False)["publicidade"].sum().assign(_p=core._TOTAL)
-    pr_tot = pr
+
+    def recorte(a, b, frequencia):
+        """Vendas, publicidade rateada e totais do intervalo [a, b] para os produtos escolhidos.
+        A publicidade da conta é dividida pela receita de TODOS os produtos, mesmo com filtro."""
+        vp = v[(v["dia"] >= a) & (v["dia"] <= b)]
+        p = core.publicidade_rateada(pub, vp, a, b, frequencia)
+        if skus_sel:
+            vp, p = vp[vp["sku"].isin(skus_sel)], p[p["sku"].isin(skus_sel)]
+        tot = core.totais_conta(vp, float(p["publicidade"].sum())) if not vp.empty else None
+        return vp, p, tot
+
+    vf, pr, t = recorte(ini, fim, freq)
     if vf.empty:
         st.warning("Sem vendas nesse período" + (" para os produtos escolhidos." if skus_sel else "."))
         st.stop()
+    ini_a, fim_a = ui.periodo_anterior(ini, fim)
+    _, _, ta = recorte(ini_a, fim_a, "Mensal")
+    ta = ta or {}
 
     if not skus_sel:
-        st.markdown('<div class="mostrando">Mostrando: <b>conta inteira</b></div>', unsafe_allow_html=True)
+        alvo = "<b>conta inteira</b>"
     elif len(skus_sel) == 1:
-        st.markdown(f'<div class="mostrando">Mostrando: <b>{skus_sel[0]}</b> — {nomes.get(skus_sel[0], "")}</div>',
-                    unsafe_allow_html=True)
+        alvo = f"<b>{html.escape(skus_sel[0])}</b> — {html.escape(nomes.get(skus_sel[0], ''))}"
     else:
-        st.markdown(f'<div class="mostrando">Mostrando: <b>{len(skus_sel)} produtos</b> — '
-                    f'{", ".join(skus_sel)}</div>', unsafe_allow_html=True)
+        alvo = f"<b>{len(skus_sel)} produtos</b> — {html.escape(', '.join(skus_sel))}"
+    st.markdown(f'<div class="mostrando">Mostrando: {alvo} · {ui.data_br(ini)} a {ui.data_br(fim)} '
+                f'<span style="opacity:.7">(comparando com {ui.data_br(ini_a)} a {ui.data_br(fim_a)})</span></div>',
+                unsafe_allow_html=True)
 
-    t = core.totais_conta(vf, float(pr_tot["publicidade"].sum()))
     rec = t["receita"]
-    cartoes([
-        ("Vendas efetivas", num(t["vendas"]), f"{num(t['canceladas'])} canceladas/devolvidas", False),
-        ("Receita (produtos)", brl(rec), f"{num(t['unidades'])} unidades", False),
-        ("Preço médio de venda", brl(t["preco_medio"]), "por unidade", False),
-        ("Líquido recebido", brl(t["liquido"]), f"{pct(t['liquido'] / rec * 100 if rec else None)} da receita", False),
-        ("Custo dos produtos", brl(t["custo"]), None, False),
+    ui.kpis([
+        ("Receita", brl(rec), ui.variacao(rec, ta.get("receita")), f"{num(t['unidades'])} unidades vendidas", False),
+        ("Lucro", brl(t["lucro_final"]), ui.variacao(t["lucro_final"], ta.get("lucro_final")),
+         f"antes da publicidade: {brl(t['lucro'])}", True),
+        ("Margem", pct(t["margem"]), ui.variacao(t["margem"], ta.get("margem"), pontos=True),
+         "lucro ÷ receita das vendas com custo", True),
+        ("Vendas efetivas", num(t["vendas"]), ui.variacao(t["vendas"], ta.get("vendas")),
+         f"{num(t['canceladas'])} canceladas/devolvidas", False),
+    ])
+    ui.minis([
+        ("Preço médio", brl(t["preco_medio"]), "por unidade"),
+        ("Líquido recebido", brl(t["liquido"]), f"{pct(t['liquido'] / rec * 100 if rec else None)} da receita"),
+        ("Tarifas de venda", brl(t["tarifa_venda"]), f"{pct(-t['tarifa_venda'] / rec * 100 if rec else None)} da receita"),
+        ("Frete (líq.)", brl(t["frete"]), f"{pct(-t['frete'] / rec * 100 if rec else None)} da receita"),
+        ("Custo dos produtos", brl(t["custo"]), f"{pct(t['custo'] / rec * 100 if rec else None)} da receita"),
         ("Imposto", brl(-t["imposto"]) if t["imposto"] else brl(0),
-         f"{pct(t['imposto'] / rec * 100 if rec else None)} da receita" if t["imposto"]
-         else "cadastre em Custos → Imposto", False),
-        ("Tarifas de venda", brl(t["tarifa_venda"]), None, False),
-        ("Frete (líq.)", brl(t["frete"]), None, False),
-        ("Publicidade", brl(-t["publicidade"]) if t["publicidade"] else brl(0), f"TACoS {pct(t['tacos'])}"
-         if t["publicidade"] else "lance em Custos → Publicidade", False),
-        ("Lucro", brl(t["lucro_final"]), f"antes da publicidade: {brl(t['lucro'])}", True),
-        ("Margem", pct(t["margem"]), "lucro ÷ receita das vendas com custo", True),
-        ("Lucro por venda", brl(t["lucro_final"] / t["vendas"] if t["vendas"] else None), "média por venda efetiva", False),
+         f"{pct(t['imposto'] / rec * 100 if rec else None)} da receita" if t["imposto"] else "cadastre em Custos"),
+        ("Publicidade", brl(-t["publicidade"]) if t["publicidade"] else brl(0),
+         f"TACoS {pct(t['tacos'])}" if t["publicidade"] else "lance em Custos"),
+        ("Lucro por venda", brl(t["lucro_final"] / t["vendas"] if t["vendas"] else None), "média por venda"),
     ])
     if t["sem_custo"]:
         st.warning(f"{int(t['sem_custo'])} venda(s) sem custo cadastrado não entram no lucro nem na margem.")
@@ -792,6 +685,7 @@ else:
     linha = {**core.linha_total(total_conta), "margem": t["margem"]}
     total_conta = pd.concat([pd.DataFrame([linha]), total_conta], ignore_index=True)[total_conta.columns]
 
+    pr_rank = pr.groupby("sku", as_index=False)["publicidade"].sum().assign(_p=core._TOTAL)
     por_prod = core.relatorio(vf, freq, True, pr)
     por_prod.insert(2, "produto", por_prod["sku"].map(nomes))
     ranking = core.relatorio(vf, "Total", True, pr_rank).drop(columns="periodo")
@@ -811,7 +705,7 @@ else:
             x=alt.X("periodo:N", sort=ordem, title=None,
                     axis=alt.Axis(labelAngle=0 if len(ordem) <= 8 else -45, labelOverlap=True)),
             xOffset=alt.XOffset("serie:N", sort=["Receita", "Lucro"]),
-            y=alt.Y("valor:Q", title=None, axis=alt.Axis(format=",.0f", gridOpacity=0.25, domain=False)),
+            y=alt.Y("valor:Q", title=None, axis=alt.Axis(labelExpr=ui.eixo_brl(), gridOpacity=0.25, domain=False)),
             color=alt.Color("serie:N", scale=alt.Scale(domain=["Receita", "Lucro"], range=cores),
                             legend=alt.Legend(orient="top", title=None)),
             tooltip=[alt.Tooltip("periodo:N", title="Período"), alt.Tooltip("serie:N", title=" "),
@@ -820,28 +714,34 @@ else:
             background="#FFFFFF", font="Nunito Sans").configure_axis(
             labelColor=TEXTO2, titleColor=TEXTO2, gridColor="#E6E6E6", domainColor="#CCCCCC", tickColor="#CCCCCC",
             labelFontSize=12).configure_legend(labelColor=TEXTO, labelFontSize=13, symbolType="square")
-        st.markdown(f"**Receita e lucro — {freq.lower()}** (R$)")
+        ui.titulo(f"Receita e lucro — {freq.lower()} (R$)")
         try:
             st.altair_chart(graf, width="stretch", theme=None)
         except TypeError:
             st.altair_chart(graf, use_container_width=True, theme=None)
 
     # ---- tabelas
+    TIPOS = {"periodo": "txt", "sku": "sku", "produto": "longo", "vendas": "num", "unidades": "num",
+             "canceladas": "num", "sem_custo": "num", "preco_medio": "brl", "receita": "brl", "tarifa_venda": "brl",
+             "frete": "brl", "ajustes": "brl", "liquido": "brl", "custo": "brl", "imposto": "brl",
+             "perdas_canceladas": "brl", "lucro": "res", "publicidade": "brl", "lucro_final": "res",
+             "margem": "pctres", "tacos": "pct"}
     PRINCIPAIS = ["periodo", "sku", "produto", "vendas", "unidades", "preco_medio", "receita", "liquido", "custo",
                   "imposto", "publicidade", "lucro_final", "margem", "tacos"]
     todas = st.toggle("Mostrar todas as colunas (tarifas, frete, ajustes, canceladas…)", value=False)
+    fotos = fotos_por_sku()
 
-    def tabela(df):
-        cols = list(df.columns) if todas else [c for c in PRINCIPAIS if c in df.columns]
-        st.dataframe(df[cols], hide_index=True, width="stretch", column_config=cfg(df[cols]))
+    def tabela(df, total=False, altura=560):
+        cols = [c for c in (list(df.columns) if todas else PRINCIPAIS) if c in df.columns]
+        ui.tabela(df, cols, LABELS, TIPOS, fotos=fotos, total=total, altura=altura, negrito="lucro_final")
 
     aba1, aba2 = st.tabs(["📅 Por período", "🏷️ Por produto"])
     with aba1:
-        tabela(total_conta)
+        tabela(total_conta, total=True)
     with aba2:
-        st.markdown("**Ranking dos produtos no período** (ordenado pelo lucro)")
-        tabela(ranking)
-        st.markdown(f"**Detalhe {freq.lower()} por produto**")
+        ui.titulo("Ranking dos produtos no período (ordenado pelo lucro)")
+        tabela(ranking, altura=480)
+        ui.titulo(f"Detalhe {freq.lower()} por produto")
         tabela(por_prod)
 
     xl = core.excel_bytes({
