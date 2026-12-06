@@ -15,6 +15,8 @@ frete = custo cobrado do vendedor no envio (rateado entre os pedidos do mesmo en
 bônus e reembolsos parciais não vêm por aqui. Para fechar o mês com os valores exatos, importe o
 relatório Excel: ele substitui as vendas que vieram pela API.
 """
+import base64
+import hashlib
 import json
 import secrets as _secrets
 import time
@@ -48,8 +50,12 @@ def link_autorizacao(conn, cfg):
     """Gera o link 'Conectar com o Mercado Livre'. O 'state' fica no banco para conferir na volta
     (a volta abre uma sessão nova do Streamlit, então não dá para guardar na sessão)."""
     state = _secrets.token_urlsafe(24)
-    core.gravar_config(conn, STATE, json.dumps({"state": state, "criado": time.time()}))
-    q = {"response_type": "code", "client_id": cfg["app_id"], "redirect_uri": cfg["redirect_uri"], "state": state}
+    # PKCE: um segredo (verifier) fica guardado aqui; o ML recebe só o hash dele (challenge)
+    verifier = _secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    core.gravar_config(conn, STATE, json.dumps({"state": state, "verifier": verifier, "criado": time.time()}))
+    q = {"response_type": "code", "client_id": cfg["app_id"], "redirect_uri": cfg["redirect_uri"], "state": state,
+         "code_challenge": challenge, "code_challenge_method": "S256"}
     return f"{AUTH}?{urlencode(q)}"
 
 
@@ -64,7 +70,10 @@ def concluir_autorizacao(conn, cfg, code, state):
         raise ErroML("A resposta do Mercado Livre não confere com o pedido feito. Clique em 'Conectar' de novo.")
     if time.time() - salvo["criado"] > VALIDADE_STATE:
         raise ErroML("O pedido de autorização expirou. Clique em 'Conectar' de novo.")
-    tok = _token(cfg, {"grant_type": "authorization_code", "code": code, "redirect_uri": cfg["redirect_uri"]})
+    dados = {"grant_type": "authorization_code", "code": code, "redirect_uri": cfg["redirect_uri"]}
+    if salvo.get("verifier"):
+        dados["code_verifier"] = salvo["verifier"]
+    tok = _token(cfg, dados)
     _salvar_tokens(conn, tok)
     return tok
 
