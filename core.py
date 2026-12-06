@@ -571,6 +571,47 @@ def linha_total(rel, por_produto=False):
     return out
 
 
+CRITERIOS_RANKING = {"lucro": "lucro_final", "margem": "margem", "unidades": "unidades", "receita": "receita"}
+
+
+def curva_abc(valores, limite_a=0.80, limite_b=0.95):
+    """Classe A/B/C de cada item pela participação acumulada (maiores primeiro).
+    A = itens que formam os primeiros 80% do total; B = até 95%; C = o resto (e valores <= 0)."""
+    s = pd.Series(valores, dtype=float).clip(lower=0)
+    tot = s.sum()
+    out = pd.Series("C", index=s.index)
+    if tot <= 0:
+        return out
+    ordem = s.sort_values(ascending=False)
+    antes = ordem.cumsum().shift(fill_value=0) / tot  # quanto já estava acumulado antes do item
+    out[ordem.index[(antes < limite_a) & (ordem > 0)]] = "A"
+    out[ordem.index[(antes >= limite_a) & (antes < limite_b) & (ordem > 0)]] = "B"
+    return out
+
+
+def ranking_produtos(vf, pub_rank, criterio="lucro"):
+    """Produtos do período ordenados pelo critério, com posição, curva ABC e participação.
+
+    A curva ABC usa o próprio critério; no ranking por margem (%) ela usa o lucro em R$, porque
+    percentual não se soma. Produtos sem custo cadastrado ficam fora do ranking por margem.
+    """
+    col = CRITERIOS_RANKING[criterio]
+    r = relatorio(vf, "Total", True, pub_rank)
+    if r.empty:
+        return r
+    r = r.drop(columns="periodo")
+    r = r[(r["sku"] != SEM_VENDAS) & ((r["vendas"] > 0) | (r["canceladas"] > 0))]
+    if criterio == "margem":
+        r = r[r["margem"].notna()]
+    base = "lucro_final" if criterio == "margem" else col
+    r = r.sort_values([col, "receita"], ascending=False).reset_index(drop=True)
+    r["curva"] = curva_abc(r[base])
+    tot = r[base].clip(lower=0).sum()
+    r["participacao"] = r[base].clip(lower=0) / tot * 100 if tot > 0 else 0.0
+    r.insert(0, "posicao", range(1, len(r) + 1))
+    return r
+
+
 def totais_conta(v, publicidade=0.0):
     """Totais para os cartões do topo. 'publicidade' = gasto já rateado para o que está sendo mostrado."""
     r = relatorio(v, "Total", False)

@@ -1,4 +1,5 @@
 """Painel de vendas do Mercado Livre. Rodar com:  streamlit run app.py"""
+import html
 import io
 from datetime import date, timedelta
 
@@ -15,6 +16,7 @@ st.set_page_config(page_title="Vendas Mercado Livre", page_icon="📦", layout="
 # ------------------------------------------------------------------ visual
 # Cores e fonte do tema ficam em .streamlit/config.toml; aqui só os detalhes de layout.
 AMARELO, AZUL, VERDE, TEXTO, TEXTO2 = "#FFE600", "#3483FA", "#00A650", "#333333", "#666666"
+VERDE_FUNDO, AZUL_FUNDO = "#00873F", "#2968C8"  # versões escuras para fundo com texto branco (contraste >= 4.5)
 st.markdown(f"""
 <style>
 [data-testid="stHeader"] {{background: {AMARELO};}}
@@ -42,6 +44,30 @@ h1, h2, h3 {{letter-spacing: -0.01em;}}
 .mostrando b {{background: #FFF7B3; padding: 1px 6px; border-radius: 4px;}}
 [data-testid="stVegaLiteChart"] {{background: #FFFFFF; border-radius: 10px; padding: 8px 6px 2px 6px;
                                  box-shadow: 0 1px 2px rgba(0,0,0,0.12);}}
+.hero {{background: {VERDE_FUNDO}; color: #FFFFFF; border-radius: 10px; padding: 16px 20px; margin: 4px 0 14px 0;
+         text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,0.12);}}
+.hero .v {{font-size: 2.2rem; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums;}}
+.hero .r {{font-size: 0.95rem; font-weight: 600;}}
+.hero .x {{font-size: 0.82rem; opacity: 0.92; margin-top: 2px;}}
+.rk {{background: #FFFFFF; border-radius: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.12); overflow: auto;
+       max-height: 640px;}}
+.rk table {{width: 100%; border-collapse: collapse; font-size: 0.88rem; color: {TEXTO};}}
+.rk th {{position: sticky; top: 0; background: #FAFAFA; text-align: left; font-weight: 700; color: {TEXTO2};
+         padding: 9px 10px; border-bottom: 1px solid #E6E6E6; white-space: nowrap; z-index: 1;}}
+.rk td {{padding: 7px 10px; border-bottom: 1px solid #F0F0F0; white-space: nowrap;}}
+.rk td.n, .rk th.n {{text-align: right; font-variant-numeric: tabular-nums;}}
+.rk td.t {{white-space: normal; min-width: 220px; max-width: 420px;}}
+.rk tr:hover td {{background: #FFFBD6;}}
+.pos {{display: inline-block; min-width: 30px; text-align: center; border-radius: 6px; padding: 2px 6px;
+       font-weight: 800; font-size: 0.8rem;}}
+.pos.A {{background: {VERDE_FUNDO}; color: #FFFFFF;}}
+.pos.B {{background: {AZUL_FUNDO}; color: #FFFFFF;}}
+.pos.C {{background: #E3E3E3; color: {TEXTO};}}
+.barra {{background: #EFEFEF; border-radius: 4px; height: 8px; width: 90px; display: inline-block;
+         vertical-align: middle; margin-right: 6px;}}
+.barra i {{display: block; height: 8px; border-radius: 4px; background: {AZUL};}}
+.legenda-abc {{font-size: 0.82rem; color: {TEXTO2}; margin: 2px 0 10px 0;}}
+.legenda-abc .pos {{margin: 0 3px 0 10px;}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -155,7 +181,7 @@ def avisar(msg):
 
 # ------------------------------------------------------------------ menu e avisos
 rotulo_custos = f"Custos ⚠️ ({len(sem)} sem custo)" if not sem.empty else "Custos"
-opcoes = ["Relatórios", rotulo_custos, "Importar vendas", "Mercado Livre", "Vendas"]
+opcoes = ["Relatórios", "Ranking de produtos", rotulo_custos, "Importar vendas", "Mercado Livre", "Vendas"]
 if st.session_state.get("menu") not in opcoes:  # o rótulo de Custos muda conforme os SKUs sem custo
     st.session_state.pop("menu", None)
 st.sidebar.markdown("### 📦 DUO Utilidades")
@@ -393,6 +419,86 @@ elif pagina == "Mercado Livre":
     if st.button("Desconectar do Mercado Livre"):
         ml_api.desconectar(conn)
         avisar("Painel desconectado do Mercado Livre.")
+
+# ------------------------------------------------------------------ ranking de produtos
+elif pagina == "Ranking de produtos":
+    if v.empty:
+        st.info("Nenhuma venda ainda. Vá em **Importar vendas** e envie a planilha do Mercado Livre.")
+        st.stop()
+    faixa = st.date_input("Período", value=(v["dia"].min().date(), v["dia"].max().date()), format="DD/MM/YYYY",
+                          key="rk_periodo")
+    if not isinstance(faixa, (tuple, list)) or len(faixa) != 2:
+        st.info("Escolha a data final do período.")
+        st.stop()
+    ini, fim = pd.Timestamp(faixa[0]), pd.Timestamp(faixa[1])
+    v_per = v[(v["dia"] >= ini) & (v["dia"] <= fim)]
+    if v_per.empty:
+        st.warning("Sem vendas nesse período.")
+        st.stop()
+    pr = core.publicidade_rateada(core.listar_publicidade(conn), v_per, ini, fim, "Mensal")
+    pr_rank = pr.groupby("sku", as_index=False)["publicidade"].sum().assign(_p=core._TOTAL)
+
+    CRIT = {"💰 Maior lucro (R$)": "lucro", "📈 Maior margem (%)": "margem",
+            "📦 Mais unidades vendidas": "unidades", "🧾 Maior receita": "receita"}
+    escolha = st.radio("Ordenar por", list(CRIT), horizontal=True, label_visibility="collapsed", key="rk_criterio")
+    crit = CRIT[escolha]
+    r = core.ranking_produtos(v_per, pr_rank, crit)
+    if r.empty:
+        st.info("Nenhum produto com custo cadastrado no período para calcular a margem." if crit == "margem"
+                else "Nenhum produto vendido no período.")
+        st.stop()
+
+    t = core.totais_conta(v_per, float(pr["publicidade"].sum()))
+    periodo_txt = f"{ini:%d/%m/%Y} a {fim:%d/%m/%Y}"
+    hero = {"lucro": (brl(t["lucro_final"]), "Lucro total do período", f"depois de custos, tarifas, frete e publicidade"),
+            "margem": (pct(t["margem"]), "Margem média da conta", "lucro ÷ receita das vendas com custo"),
+            "unidades": (num(t["unidades"]), "Unidades vendidas", f"{num(t['vendas'])} vendas efetivas"),
+            "receita": (brl(t["receita"]), "Receita total do período", f"preço médio {brl(t['preco_medio'])} por unidade")}[crit]
+    st.markdown(f'<div class="hero"><div class="v">{hero[0]}</div><div class="r">{hero[1]}</div>'
+                f'<div class="x">{periodo_txt} · {hero[2]}</div></div>', unsafe_allow_html=True)
+
+    base_abc = "lucro" if crit == "margem" else {"lucro": "lucro", "unidades": "unidades", "receita": "receita"}[crit]
+    cont = r["curva"].value_counts()
+    st.markdown(
+        f'<div class="legenda-abc">Curva ABC por {base_abc}:'
+        f'<span class="pos A">A</span>{cont.get("A", 0)} produtos que somam 80%'
+        f'<span class="pos B">B</span>{cont.get("B", 0)} produtos dos próximos 15%'
+        f'<span class="pos C">C</span>{cont.get("C", 0)} produtos dos últimos 5%'
+        f'{" (ou sem lucro)" if base_abc == "lucro" else ""}</div>',
+        unsafe_allow_html=True)
+
+    destaque = {"lucro": "lucro_final", "margem": "margem", "unidades": "unidades", "receita": "receita"}[crit]
+    linhas = []
+    for x in r.itertuples():
+        sem = " ⚠️" if x.sem_custo else ""
+        cel = {
+            "unidades": num(x.unidades), "preco_medio": brl(x.preco_medio), "receita": brl(x.receita),
+            "lucro_final": brl(x.lucro_final) + sem, "margem": pct(x.margem), "publicidade": brl(x.publicidade),
+        }
+        tds = "".join(f'<td class="n">{"<b>" + cel[c] + "</b>" if c == destaque else cel[c]}</td>'
+                      for c in ("unidades", "preco_medio", "receita", "publicidade", "lucro_final", "margem"))
+        linhas.append(
+            f'<tr><td><span class="pos {x.curva}">{x.posicao}º</span></td>'
+            f'<td>{html.escape(str(x.sku))}</td><td class="t">{html.escape(nomes.get(x.sku, ""))}</td>{tds}'
+            f'<td class="n"><span class="barra"><i style="width:{min(max(x.participacao, 0), 100):.1f}%"></i></span>'
+            f'{pct(x.participacao)}</td></tr>')
+    st.markdown(
+        '<div class="rk"><table><thead><tr><th>Posição</th><th>SKU</th><th>Produto</th><th class="n">Unidades</th>'
+        '<th class="n">Preço médio</th><th class="n">Receita</th><th class="n">Publicidade</th><th class="n">Lucro</th>'
+        f'<th class="n">Margem</th><th class="n">Participação</th></tr></thead><tbody>{"".join(linhas)}</tbody>'
+        '</table></div>', unsafe_allow_html=True)
+    if r["sem_custo"].any():
+        st.caption("⚠️ Produto com vendas sem custo cadastrado: essas vendas não entram no lucro. "
+                   "Cadastre em **Custos** para o ranking ficar completo.")
+    if crit == "margem":
+        st.caption("No ranking por margem entram só os produtos com custo cadastrado.")
+
+    exp = r.copy()
+    exp.insert(2, "produto", exp["sku"].map(nomes))
+    exp = exp.rename(columns={**LABELS, "posicao": "Posição", "curva": "Curva ABC", "participacao": "Participação %"})
+    st.download_button("⬇️ Baixar ranking em Excel", core.excel_bytes({"Ranking": exp}),
+                       file_name=f"ranking_produtos_{crit}.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 # ------------------------------------------------------------------ vendas (detalhe)
 elif pagina == "Vendas":
