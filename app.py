@@ -13,26 +13,42 @@ import ml_api
 st.set_page_config(page_title="Vendas Mercado Livre", page_icon="📦", layout="wide")
 
 # ------------------------------------------------------------------ visual
-# Cores neutras com transparência: funcionam no tema claro e no escuro do Streamlit.
-st.markdown("""
+# Cores e fonte do tema ficam em .streamlit/config.toml; aqui só os detalhes de layout.
+AMARELO, AZUL, VERDE, TEXTO, TEXTO2 = "#FFE600", "#3483FA", "#00A650", "#333333", "#666666"
+st.markdown(f"""
 <style>
-.block-container {padding-top: 2.2rem; max-width: 1400px;}
-h1 {font-weight: 700; letter-spacing: -0.02em;}
-[data-testid="stSidebar"] [data-testid="stRadio"] label p {font-size: 0.98rem;}
-.cards {display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 6px 0 18px 0;}
-@media (max-width: 1100px) {.cards {grid-template-columns: repeat(3, minmax(0, 1fr));}}
-@media (max-width: 640px)  {.cards {grid-template-columns: repeat(2, minmax(0, 1fr));}}
-.card {border: 1px solid rgba(128,128,128,0.25); border-radius: 12px; padding: 14px 16px;
-       background: rgba(128,128,128,0.06);}
-.card.destaque {border-color: rgba(128,128,128,0.55); background: rgba(128,128,128,0.12);}
-.card .rot {font-size: 0.80rem; opacity: 0.75; margin-bottom: 4px; white-space: nowrap; overflow: hidden;
-            text-overflow: ellipsis;}
-.card .val {font-size: 1.55rem; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums;
-            white-space: nowrap;}
-.card .sub {font-size: 0.78rem; opacity: 0.65; margin-top: 4px;}
-.mostrando {font-size: 0.95rem; opacity: 0.85; margin: 2px 0 4px 0;}
+[data-testid="stHeader"] {{background: {AMARELO};}}
+.block-container {{padding-top: 3.6rem; max-width: 1400px;}}
+h1, h2, h3 {{letter-spacing: -0.01em;}}
+.topo {{background: {AMARELO}; color: {TEXTO}; border-radius: 10px; padding: 14px 20px; margin: 0 0 18px 0;
+        display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.10);}}
+.topo .t {{font-size: 1.6rem; font-weight: 800;}}
+.topo .s {{font-size: 0.95rem; color: {TEXTO}; opacity: 0.8;}}
+[data-testid="stSidebar"] {{border-right: 1px solid #E0E0E0;}}
+[data-testid="stSidebar"] [data-testid="stRadio"] label p {{font-size: 1rem;}}
+.cards {{display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 6px 0 18px 0;}}
+@media (max-width: 1100px) {{.cards {{grid-template-columns: repeat(3, minmax(0, 1fr));}}}}
+@media (max-width: 640px)  {{.cards {{grid-template-columns: repeat(2, minmax(0, 1fr));}}}}
+.card {{background: #FFFFFF; color: {TEXTO}; border-radius: 10px; padding: 14px 16px;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.12); border-left: 4px solid transparent;}}
+.card.destaque {{border-left-color: {AZUL};}}
+.card .rot {{font-size: 0.80rem; color: {TEXTO2}; margin-bottom: 4px; white-space: nowrap; overflow: hidden;
+             text-overflow: ellipsis;}}
+.card .val {{font-size: 1.5rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums;
+             white-space: nowrap;}}
+.card .sub {{font-size: 0.78rem; color: {TEXTO2}; margin-top: 4px;}}
+.mostrando {{font-size: 0.95rem; color: {TEXTO}; margin: 2px 0 6px 0;}}
+.mostrando b {{background: #FFF7B3; padding: 1px 6px; border-radius: 4px;}}
+[data-testid="stVegaLiteChart"] {{background: #FFFFFF; border-radius: 10px; padding: 8px 6px 2px 6px;
+                                 box-shadow: 0 1px 2px rgba(0,0,0,0.12);}}
 </style>
 """, unsafe_allow_html=True)
+
+
+def topo(titulo, sub=""):
+    st.markdown(f'<div class="topo"><span class="t">{titulo}</span><span class="s">{sub}</span></div>',
+                unsafe_allow_html=True)
 
 
 def brl(x, casas=2):
@@ -144,7 +160,7 @@ if st.session_state.get("menu") not in opcoes:  # o rótulo de Custos muda confo
     st.session_state.pop("menu", None)
 st.sidebar.markdown("### 📦 DUO Utilidades")
 pagina = st.sidebar.radio("Menu", opcoes, key="menu")
-st.title("📦 Vendas Mercado Livre")
+topo("📦 Vendas Mercado Livre", pagina.split(" ⚠️")[0])
 
 if "aviso" in st.session_state:
     st.success(st.session_state.pop("aviso"))
@@ -484,11 +500,7 @@ else:
     # ---- gráfico: receita e lucro por período (mesma escala em R$, um eixo só)
     serie = total_conta[total_conta["periodo"] != "TOTAL"].iloc[::-1]
     if len(serie) > 1:
-        try:
-            escuro = st.context.theme.type != "light"
-        except Exception:
-            escuro = True
-        cores = ["#338ced", "#e76624"] if escuro else ["#257de0", "#f47230"]  # validadas (contraste e daltonismo)
+        cores = [AZUL, VERDE]  # validadas no fundo branco (contraste e daltonismo)
         longo = serie.melt(id_vars="periodo", value_vars=["receita", "lucro_final"], var_name="serie",
                            value_name="valor")
         longo["serie"] = longo["serie"].map({"receita": "Receita", "lucro_final": "Lucro"})
@@ -503,12 +515,15 @@ else:
                             legend=alt.Legend(orient="top", title=None)),
             tooltip=[alt.Tooltip("periodo:N", title="Período"), alt.Tooltip("serie:N", title=" "),
                      alt.Tooltip("texto:N", title="Valor")],
-        ).properties(height=280).configure_view(stroke=None)
+        ).properties(height=280).configure_view(stroke=None).configure(
+            background="#FFFFFF", font="Nunito Sans").configure_axis(
+            labelColor=TEXTO2, titleColor=TEXTO2, gridColor="#E6E6E6", domainColor="#CCCCCC", tickColor="#CCCCCC",
+            labelFontSize=12).configure_legend(labelColor=TEXTO, labelFontSize=13, symbolType="square")
         st.markdown(f"**Receita e lucro — {freq.lower()}** (R$)")
         try:
-            st.altair_chart(graf, width="stretch")
+            st.altair_chart(graf, width="stretch", theme=None)
         except TypeError:
-            st.altair_chart(graf, use_container_width=True)
+            st.altair_chart(graf, use_container_width=True, theme=None)
 
     # ---- tabelas
     PRINCIPAIS = ["periodo", "sku", "produto", "vendas", "unidades", "preco_medio", "receita", "liquido", "custo",
