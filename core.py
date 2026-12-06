@@ -25,6 +25,7 @@ _COLS_VENDAS = """
     ajustes {R},                    -- bônus, reembolsos parciais, acréscimos e outros descontos do ML
     total {R},                      -- valor líquido que o ML informa (já com tudo)
     cancelada INTEGER NOT NULL DEFAULT 0,
+    origem TEXT DEFAULT 'excel',    -- 'excel' (relatório do ML, valores exatos) ou 'api' (estimativa)
     UNIQUE(venda, sku)
 """
 _COLS_CUSTOS = """
@@ -39,7 +40,8 @@ _COLS_CUSTOS = """
 def _schema(pg):
     real, pk = ("DOUBLE PRECISION", "BIGSERIAL PRIMARY KEY") if pg else ("REAL", "INTEGER PRIMARY KEY AUTOINCREMENT")
     return (f"CREATE TABLE IF NOT EXISTS vendas(id {pk}, {_COLS_VENDAS.format(R=real)});\n"
-            f"CREATE TABLE IF NOT EXISTS custos(id {pk}, {_COLS_CUSTOS.format(R=real)});")
+            f"CREATE TABLE IF NOT EXISTS custos(id {pk}, {_COLS_CUSTOS.format(R=real)});\n"
+            "CREATE TABLE IF NOT EXISTS config(chave TEXT PRIMARY KEY, valor TEXT);")
 
 
 class Banco:
@@ -118,8 +120,13 @@ class Banco:
     def criar_tabelas(self):
         if self.pg:
             self.execute(_schema(True))
+            # bancos criados antes da integração com a API não têm a coluna 'origem'
+            self.execute("ALTER TABLE vendas ADD COLUMN IF NOT EXISTS origem TEXT DEFAULT 'excel'")
         else:
             self.con.executescript(_schema(False))
+            cols = [r[1] for r in self.con.execute("PRAGMA table_info(vendas)")]
+            if "origem" not in cols:
+                self.con.execute("ALTER TABLE vendas ADD COLUMN origem TEXT DEFAULT 'excel'")
         self.commit()
 
 
@@ -239,20 +246,74 @@ def _linhas_pacote(cab, filhos):
     return [_linha(cab, f, cab["venda"], {k: campos[k][i] for k in campos}) for i, f in enumerate(filhos)]
 
 
+COLS_GRAVAR = ["venda", "pacote", "data", "estado", "sku", "anuncio", "titulo", "variacao", "unidades", "receita",
+               "tarifa_venda", "frete_recebido", "tarifa_envio", "ajustes", "total", "cancelada", "origem"]
+
+
 def importar(conn, df):
-    """Grava as vendas. Reimportar o mesmo período não duplica: atualiza (status e valores mudam com o tempo)."""
-    cols = ["venda", "pacote", "data", "estado", "sku", "anuncio", "titulo", "variacao", "unidades", "receita",
-            "tarifa_venda", "frete_recebido", "tarifa_envio", "ajustes", "total", "cancelada"]
+    """Grava as vendas do relatório Excel. Reimportar o mesmo período não duplica: atualiza
+    (status e valores mudam com o tempo). O Excel tem os valores exatos, então ele substitui
+    as vendas que tinham vindo pela API (estimativas)."""
+    df = df.copy()
+    df["origem"] = "excel"
+    cols = COLS_GRAVAR
     upd = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in ("venda", "sku"))
     sql = (f"INSERT INTO vendas({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
            f"ON CONFLICT(venda, sku) DO UPDATE SET {upd}")
-    ex = conn.df("SELECT venda, sku FROM vendas")
-    existentes = set(zip(ex["venda"], ex["sku"]))
+    ex = conn.df("SELECT venda, sku, origem FROM vendas")
     registros = df.to_dict("records")
+    # a API e o Excel podem escrever o SKU de jeitos diferentes: apaga a versão da API antes
+    vendas_excel = {str(r["venda"]) for r in registros}
+    api_substituir = sorted({v for v, o in zip(ex["venda"], ex["origem"]) if o == "api" and v in vendas_excel})
+    if api_substituir:
+        conn.executemany("DELETE FROM vendas WHERE origem='api' AND venda=?", [(v,) for v in api_substituir])
+        ex = ex[~((ex["origem"] == "api") & ex["venda"].isin(api_substituir))]
+    existentes = set(zip(ex["venda"], ex["sku"]))
     atualizadas = sum((r["venda"], r["sku"]) in existentes for r in registros)
     conn.executemany(sql, [tuple(r[c] for c in cols) for r in registros])
     conn.commit()
     return len(registros) - atualizadas, atualizadas
+
+
+def importar_api(conn, df):
+    """Grava vendas vindas da API. Só acrescenta pedidos que ainda não estão no banco; os que já
+    existem não têm os valores mexidos (o Excel é mais exato), só passam a 'cancelada' se o ML
+    informar cancelamento. Devolve (novas, marcadas_canceladas)."""
+    if df.empty:
+        return 0, 0
+    df = df.copy()
+    df["origem"] = "api"
+    ex = conn.df("SELECT venda, cancelada FROM vendas")
+    ja = set(ex["venda"])
+    ja_cancel = set(ex.loc[ex["cancelada"].astype(int) == 1, "venda"])
+    novos = df[~df["venda"].isin(ja)]
+    cancelar = sorted(set(df.loc[df["venda"].isin(ja) & (df["cancelada"] == 1), "venda"]) - ja_cancel)
+    if len(novos):
+        cols = COLS_GRAVAR
+        sql = (f"INSERT INTO vendas({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
+               f"ON CONFLICT(venda, sku) DO NOTHING")
+        conn.executemany(sql, [tuple(r[c] for c in cols) for r in novos.to_dict("records")])
+    if cancelar:
+        conn.executemany("UPDATE vendas SET cancelada=1 WHERE venda=?", [(v,) for v in cancelar])
+    conn.commit()
+    return len(novos), len(cancelar)
+
+
+# --------------------------------------------------------------------------- configurações (tokens da API)
+def ler_config(conn, chave):
+    d = conn.df("SELECT valor FROM config WHERE chave=?", (chave,))
+    return None if d.empty else d["valor"].iloc[0]
+
+
+def gravar_config(conn, chave, valor):
+    conn.execute("INSERT INTO config(chave, valor) VALUES(?,?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
+                 (chave, valor))
+    conn.commit()
+
+
+def apagar_config(conn, chave):
+    conn.execute("DELETE FROM config WHERE chave=?", (chave,))
+    conn.commit()
 
 
 # --------------------------------------------------------------------------- custos

@@ -1,0 +1,264 @@
+"""Integração com a API do Mercado Livre: autorização (OAuth), tokens e busca de pedidos.
+
+Configuração nos Secrets do Streamlit (ou .streamlit/secrets.toml):
+
+    [mercadolivre]
+    app_id = "1234567890"
+    client_secret = "o client secret da aplicação"
+    redirect_uri = "https://seu-painel.streamlit.app"   # idêntico ao cadastrado no DevCenter
+
+Os tokens ficam na tabela 'config' do banco. O access token dura 6 horas e é renovado
+sozinho com o refresh token (que o ML troca a cada renovação).
+
+Valores vindos da API são ESTIMATIVAS: receita = preço × unidades; tarifa = sale_fee × unidades;
+frete = custo cobrado do vendedor no envio (rateado entre os pedidos do mesmo envio). Impostos,
+bônus e reembolsos parciais não vêm por aqui. Para fechar o mês com os valores exatos, importe o
+relatório Excel: ele substitui as vendas que vieram pela API.
+"""
+import json
+import secrets as _secrets
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+
+import pandas as pd
+import requests
+
+import core
+
+API = "https://api.mercadolibre.com"
+AUTH = "https://auth.mercadolivre.com.br/authorization"
+BRT = timezone(timedelta(hours=-3))  # o Brasil não tem horário de verão desde 2019
+TOKENS = "ml_tokens"
+STATE = "ml_oauth_state"
+VALIDADE_STATE = 15 * 60
+
+STATUS = {"paid": "Paga", "cancelled": "Cancelada", "confirmed": "Confirmada",
+          "payment_required": "Aguardando pagamento", "payment_in_process": "Pagamento em processo",
+          "partially_paid": "Paga parcialmente", "partially_refunded": "Reembolso parcial",
+          "pending_cancel": "Cancelamento pendente", "invalid": "Inválida"}
+
+
+class ErroML(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------- autorização
+def link_autorizacao(conn, cfg):
+    """Gera o link 'Conectar com o Mercado Livre'. O 'state' fica no banco para conferir na volta
+    (a volta abre uma sessão nova do Streamlit, então não dá para guardar na sessão)."""
+    state = _secrets.token_urlsafe(24)
+    core.gravar_config(conn, STATE, json.dumps({"state": state, "criado": time.time()}))
+    q = {"response_type": "code", "client_id": cfg["app_id"], "redirect_uri": cfg["redirect_uri"], "state": state}
+    return f"{AUTH}?{urlencode(q)}"
+
+
+def concluir_autorizacao(conn, cfg, code, state):
+    """Chamado quando o ML devolve ?code=...&state=... para o painel."""
+    salvo = core.ler_config(conn, STATE)
+    core.apagar_config(conn, STATE)  # o state vale uma vez só
+    if not salvo:
+        raise ErroML("Pedido de autorização não encontrado. Clique em 'Conectar' de novo.")
+    salvo = json.loads(salvo)
+    if not _secrets.compare_digest(str(state), salvo["state"]):
+        raise ErroML("A resposta do Mercado Livre não confere com o pedido feito. Clique em 'Conectar' de novo.")
+    if time.time() - salvo["criado"] > VALIDADE_STATE:
+        raise ErroML("O pedido de autorização expirou. Clique em 'Conectar' de novo.")
+    tok = _token(cfg, {"grant_type": "authorization_code", "code": code, "redirect_uri": cfg["redirect_uri"]})
+    _salvar_tokens(conn, tok)
+    return tok
+
+
+def _token(cfg, dados):
+    dados = {**dados, "client_id": cfg["app_id"], "client_secret": cfg["client_secret"]}
+    r = requests.post(f"{API}/oauth/token", data=dados, timeout=30,
+                      headers={"accept": "application/json", "content-type": "application/x-www-form-urlencoded"})
+    if r.status_code != 200:
+        try:
+            msg = r.json().get("message") or r.json().get("error") or r.text
+        except ValueError:
+            msg = r.text
+        raise ErroML(f"O Mercado Livre recusou a autorização ({r.status_code}): {msg}")
+    return r.json()
+
+
+def _salvar_tokens(conn, tok):
+    core.gravar_config(conn, TOKENS, json.dumps({
+        "access_token": tok["access_token"], "refresh_token": tok.get("refresh_token"),
+        "user_id": tok.get("user_id"), "expira": time.time() + int(tok.get("expires_in", 21600)) - 120}))
+
+
+def tokens(conn):
+    t = core.ler_config(conn, TOKENS)
+    return json.loads(t) if t else None
+
+
+def desconectar(conn):
+    core.apagar_config(conn, TOKENS)
+
+
+def _access_token(conn, cfg):
+    t = tokens(conn)
+    if not t:
+        raise ErroML("O painel não está conectado ao Mercado Livre.")
+    if time.time() < t["expira"]:
+        return t["access_token"]
+    if not t.get("refresh_token"):
+        desconectar(conn)
+        raise ErroML("O acesso expirou e não há como renovar (ative 'offline access' na aplicação). Conecte de novo.")
+    try:
+        novo = _token(cfg, {"grant_type": "refresh_token", "refresh_token": t["refresh_token"]})
+    except ErroML as e:
+        desconectar(conn)
+        raise ErroML(f"Não consegui renovar o acesso; conecte de novo. Detalhe: {e}") from None
+    _salvar_tokens(conn, {**novo, "user_id": novo.get("user_id", t.get("user_id"))})
+    return novo["access_token"]
+
+
+class Cliente:
+    def __init__(self, conn, cfg):
+        self.conn, self.cfg = conn, cfg
+        self.s = requests.Session()
+
+    def get(self, caminho, params=None, headers=None):
+        for tentativa in range(4):
+            h = {"Authorization": f"Bearer {_access_token(self.conn, self.cfg)}", **(headers or {})}
+            r = self.s.get(f"{API}{caminho}", params=params, headers=h, timeout=30)
+            if r.status_code == 429 or r.status_code >= 500:  # limite de chamadas ou instabilidade
+                time.sleep(2 * (tentativa + 1))
+                continue
+            if r.status_code == 401 and tentativa == 0:  # token revogado/expirado antes da hora
+                t = tokens(self.conn)
+                if t:
+                    t["expira"] = 0
+                    core.gravar_config(self.conn, TOKENS, json.dumps(t))
+                continue
+            if r.status_code != 200:
+                raise ErroML(f"Erro {r.status_code} em {caminho}: {r.text[:200]}")
+            return r.json()
+        raise ErroML(f"O Mercado Livre não respondeu em {caminho}. Tente de novo em alguns minutos.")
+
+
+def conta(conn, cfg):
+    """Apelido e id da conta conectada."""
+    me = Cliente(conn, cfg).get("/users/me")
+    return {"id": me.get("id"), "apelido": me.get("nickname")}
+
+
+# --------------------------------------------------------------------------- pedidos
+def _iso(d, fim=False):
+    hora = "23:59:59.999" if fim else "00:00:00.000"
+    return f"{pd.Timestamp(d):%Y-%m-%d}T{hora}-03:00"
+
+
+def buscar_pedidos(cli, seller_id, inicio, fim, progresso=None):
+    """Todos os pedidos criados entre 'inicio' e 'fim' (datas), mês a mês, de 50 em 50."""
+    pedidos = []
+    ini = pd.Timestamp(inicio).normalize()
+    fim = pd.Timestamp(fim).normalize()
+    while ini <= fim:
+        ate = min(fim, (ini + pd.offsets.MonthEnd(0)).normalize())
+        offset = 0
+        while True:
+            r = cli.get("/orders/search", {"seller": seller_id, "order.date_created.from": _iso(ini),
+                                           "order.date_created.to": _iso(ate, True), "sort": "date_asc",
+                                           "limit": 50, "offset": offset})
+            res = r.get("results", [])
+            pedidos += res
+            total = r.get("paging", {}).get("total", 0)
+            offset += len(res)
+            if progresso:
+                progresso(f"Buscando pedidos de {ini:%m/%Y}: {offset} de {total}")
+            if not res or offset >= total:
+                break
+        ini = ate + pd.Timedelta(days=1)
+    return pedidos
+
+
+def custo_envio(cli, shipping_id):
+    """Quanto o ML cobrou do vendedor pelo envio (senders[].cost)."""
+    c = cli.get(f"/shipments/{shipping_id}/costs", headers={"x-format-new": "true"})
+    return float(sum(float(s.get("cost") or 0) for s in c.get("senders", [])))
+
+
+def _data_local(s):
+    dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(BRT).replace(tzinfo=None)
+    return dt.replace(second=0, microsecond=0).isoformat()
+
+
+def pedidos_para_vendas(pedidos, fretes):
+    """Converte os pedidos da API para o mesmo formato das linhas do Excel (1 linha por produto).
+
+    'fretes' = {shipping_id: custo cobrado do vendedor}. Um envio pode levar vários pedidos
+    (pacote): o custo é rateado entre eles pela receita.
+    """
+    linhas = []
+    for p in pedidos:
+        cancelada = int(p.get("status") == "cancelled")
+        ship = (p.get("shipping") or {}).get("id")
+        for it in p.get("order_items") or []:
+            item = it.get("item") or {}
+            un = int(it.get("quantity") or 0)
+            variacao = " / ".join(f"{a.get('name')}: {a.get('value_name')}"
+                                  for a in item.get("variation_attributes") or [] if a.get("value_name"))
+            linhas.append({
+                "venda": str(p["id"]), "pacote": str(p["pack_id"]) if p.get("pack_id") else None,
+                "data": _data_local(p["date_created"]), "estado": STATUS.get(p.get("status"), p.get("status") or ""),
+                "sku": item.get("seller_sku") or item.get("seller_custom_field") or item.get("id") or "(sem SKU)",
+                "anuncio": item.get("id") or "", "titulo": item.get("title") or "", "variacao": variacao,
+                "unidades": un, "receita": round(float(it.get("unit_price") or 0) * un, 2),
+                "tarifa_venda": -round(float(it.get("sale_fee") or 0) * un, 2),
+                "frete_recebido": 0.0, "tarifa_envio": 0.0, "cancelada": cancelada, "_ship": ship,
+            })
+    df = pd.DataFrame(linhas)
+    if df.empty:
+        return df
+    # rateio do frete de cada envio entre as linhas dele (pedidos cancelados ficam fora do rateio)
+    for ship, idx in df[df["_ship"].notna()].groupby("_ship").groups.items():
+        custo = fretes.get(ship, 0.0)
+        if not custo:
+            continue
+        g = df.loc[idx]
+        ativos = g[g["cancelada"] == 0]
+        if ativos.empty:
+            continue
+        partes = core._ratear(-custo, ativos["receita"].tolist())
+        df.loc[ativos.index, "tarifa_envio"] = partes
+    # mesmo pedido com duas linhas do mesmo SKU (variações sem SKU próprio): junta
+    num = ["unidades", "receita", "tarifa_venda", "frete_recebido", "tarifa_envio"]
+    resto = {c: "first" for c in df.columns if c not in num + ["venda", "sku"]}
+    df = df.groupby(["venda", "sku"], as_index=False, sort=False).agg({**{c: "sum" for c in num}, **resto})
+    # cancelada: o ML devolve o dinheiro ao comprador; sem o relatório não dá para saber a perda exata
+    for c in ("receita", "tarifa_venda", "tarifa_envio"):
+        df.loc[df["cancelada"] == 1, c] = 0.0
+    df["ajustes"] = 0.0
+    df["total"] = (df["receita"] + df["tarifa_venda"] + df["frete_recebido"] + df["tarifa_envio"]).round(2)
+    df["unidades"] = df["unidades"].astype(int)
+    return df.drop(columns="_ship")
+
+
+def sincronizar(conn, cfg, inicio, fim, progresso=None):
+    """Busca os pedidos do período e grava os que faltam no banco. Devolve um resumo."""
+    cli = Cliente(conn, cfg)
+    t = tokens(conn)
+    seller = t.get("user_id") or conta(conn, cfg)["id"]
+    pedidos = buscar_pedidos(cli, seller, inicio, fim, progresso)
+    existentes = set(conn.df("SELECT DISTINCT venda FROM vendas")["venda"])
+    # só consulta o frete dos envios que têm algum pedido novo (economiza chamadas)
+    envios = sorted({(p.get("shipping") or {}).get("id") for p in pedidos
+                     if str(p["id"]) not in existentes and (p.get("shipping") or {}).get("id")})
+    fretes = {}
+    for i, s in enumerate(envios, 1):
+        try:
+            fretes[s] = custo_envio(cli, s)
+        except ErroML:
+            fretes[s] = 0.0  # sem o custo do envio, a venda entra sem frete
+        if progresso and (i % 10 == 0 or i == len(envios)):
+            progresso(f"Consultando fretes: {i} de {len(envios)}")
+    df = pedidos_para_vendas(pedidos, fretes)
+    novas, canceladas = core.importar_api(conn, df)
+    core.gravar_config(conn, "ml_ultima_sincronizacao", datetime.now(BRT).strftime("%d/%m/%Y %H:%M"))
+    return {"pedidos": len(pedidos), "novas": novas, "canceladas": canceladas,
+            "sem_frete": sum(1 for v in fretes.values() if not v)}

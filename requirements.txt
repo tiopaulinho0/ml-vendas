@@ -3,3 +3,4 @@ pandas>=2.0
 numpy
 openpyxl
 psycopg2-binary
+requests

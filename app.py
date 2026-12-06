@@ -1,12 +1,13 @@
 """Painel de vendas do Mercado Livre. Rodar com:  streamlit run app.py"""
 import io
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
 
 import auth
 import core
+import ml_api
 
 st.set_page_config(page_title="Vendas Mercado Livre", page_icon="📦", layout="wide")
 
@@ -25,6 +26,37 @@ def _banco():
 
 conn = _banco()
 st.sidebar.caption("🗄️ Banco: nuvem (Postgres)" if conn.pg else "🗄️ Banco: arquivo local (SQLite)")
+
+
+def _cfg_ml():
+    """Dados da aplicação do Mercado Livre nos secrets; None se não configurado."""
+    try:
+        c = st.secrets["mercadolivre"]
+        cfg = {k: str(c[k]).strip() for k in ("app_id", "client_secret", "redirect_uri")}
+        return cfg if all(cfg.values()) else None
+    except Exception:
+        return None
+
+
+CFG_ML = _cfg_ml()
+
+# volta da autorização do Mercado Livre: https://painel/?code=...&state=...
+if "code" in st.query_params or "error" in st.query_params:
+    qp = dict(st.query_params)
+    st.query_params.clear()
+    if "error" in qp:
+        st.session_state["aviso_erro"] = f"O Mercado Livre não autorizou: {qp.get('error_description') or qp['error']}"
+    elif not CFG_ML:
+        st.session_state["aviso_erro"] = "Falta configurar [mercadolivre] nos Secrets."
+    else:
+        try:
+            ml_api.concluir_autorizacao(conn, CFG_ML, qp["code"], qp.get("state", ""))
+            st.session_state["aviso"] = "Painel conectado ao Mercado Livre!"
+        except Exception as e:
+            st.session_state["aviso_erro"] = str(e)
+    st.session_state["menu"] = "Mercado Livre"
+    st.rerun()
+
 v = core.carregar(conn)
 nomes = core.nomes_produtos(v)
 sem = core.skus_sem_custo(v)
@@ -58,11 +90,16 @@ def avisar(msg):
 
 # ------------------------------------------------------------------ menu e avisos
 rotulo_custos = f"Custos ⚠️ ({len(sem)} sem custo)" if not sem.empty else "Custos"
-pagina = st.sidebar.radio("Menu", ["Relatórios", rotulo_custos, "Importar vendas", "Vendas"])
+opcoes = ["Relatórios", rotulo_custos, "Importar vendas", "Mercado Livre", "Vendas"]
+if st.session_state.get("menu") not in opcoes:  # o rótulo de Custos muda conforme os SKUs sem custo
+    st.session_state.pop("menu", None)
+pagina = st.sidebar.radio("Menu", opcoes, key="menu")
 st.title("📦 Vendas Mercado Livre")
 
 if "aviso" in st.session_state:
     st.success(st.session_state.pop("aviso"))
+if "aviso_erro" in st.session_state:
+    st.error(st.session_state.pop("aviso_erro"))
 if not sem.empty:
     st.error(f"⚠️ **{len(sem)} SKU(s) sem custo cadastrado** — {int(sem['vendas'].sum())} vendas estão fora do "
              f"cálculo de lucro. Abra o menu **Custos** para cadastrar.")
@@ -182,6 +219,68 @@ elif pagina.startswith("Custos"):
                 core.apagar_custo(conn, rid)
                 avisar("Registro removido.")
 
+# ------------------------------------------------------------------ mercado livre (API)
+elif pagina == "Mercado Livre":
+    st.subheader("Buscar vendas direto do Mercado Livre")
+    if not CFG_ML:
+        st.warning("Falta configurar a aplicação do Mercado Livre nos **Secrets** do Streamlit:")
+        st.code('[mercadolivre]\napp_id = "número da aplicação"\nclient_secret = "client secret da aplicação"\n'
+                'redirect_uri = "https://seu-painel.streamlit.app"', language="toml")
+        st.stop()
+
+    tk = ml_api.tokens(conn)
+    if not tk:
+        st.info("O painel ainda não está conectado à sua conta. Ao clicar no botão abaixo você vai para o "
+                "Mercado Livre, autoriza o acesso e volta para cá (pode pedir o login do painel de novo).")
+        st.link_button("🔗 Conectar com o Mercado Livre", ml_api.link_autorizacao(conn, CFG_ML), type="primary")
+        st.stop()
+
+    try:
+        c = ml_api.conta(conn, CFG_ML)
+        st.success(f"Conectado à conta **{c['apelido']}** (id {c['id']}).")
+    except Exception as e:
+        st.error(f"Não consegui falar com o Mercado Livre: {e}")
+        if st.button("Desconectar e conectar de novo"):
+            ml_api.desconectar(conn)
+            st.rerun()
+        st.stop()
+
+    ultima = core.ler_config(conn, "ml_ultima_sincronizacao")
+    if ultima:
+        st.caption(f"Última busca: {ultima}")
+    padrao_ini = min(v["dia"].max().date() - timedelta(days=3), date.today()) if not v.empty \
+        else date.today() - timedelta(days=30)
+    periodo = st.date_input("Buscar pedidos criados entre", value=(padrao_ini, date.today()), format="DD/MM/YYYY",
+                            max_value=date.today())
+    st.caption("Só entram pedidos que ainda não estão no painel. Pedidos já importados não têm os valores "
+               "alterados; apenas são marcados como cancelados se o Mercado Livre cancelar.")
+    if st.button("Buscar vendas", type="primary"):
+        if not isinstance(periodo, (tuple, list)) or len(periodo) != 2:
+            st.warning("Escolha a data final do período.")
+            st.stop()
+        status = st.empty()
+        try:
+            r = ml_api.sincronizar(conn, CFG_ML, periodo[0], periodo[1], progresso=status.info)
+        except Exception as e:
+            status.empty()
+            st.error(f"A busca parou: {e}")
+            st.stop()
+        status.empty()
+        avisar(f"{r['pedidos']} pedidos encontrados no Mercado Livre: {r['novas']} venda(s) nova(s) gravada(s), "
+               f"{r['canceladas']} marcada(s) como cancelada(s).")
+
+    with st.expander("Como os valores da API são calculados"):
+        st.markdown(
+            "- **Receita** = preço × unidades. **Tarifa** = comissão do ML por unidade × unidades.\n"
+            "- **Frete** = custo do envio cobrado de você (dividido entre os produtos do mesmo envio).\n"
+            "- Impostos, bônus e reembolsos parciais **não vêm** pela API, então o lucro dessas vendas é "
+            "uma **estimativa**. Elas aparecem com origem **API** no menu Vendas.\n"
+            "- Para fechar o mês com os valores exatos, importe o relatório Excel em **Importar vendas**: "
+            "ele substitui as vendas que vieram pela API, sem duplicar.")
+    if st.button("Desconectar do Mercado Livre"):
+        ml_api.desconectar(conn)
+        avisar("Painel desconectado do Mercado Livre.")
+
 # ------------------------------------------------------------------ vendas (detalhe)
 elif pagina == "Vendas":
     if v.empty:
@@ -203,9 +302,11 @@ elif pagina == "Vendas":
     if skus:
         d = d[d["sku"].isin(skus)]
     d["frete"] = d["frete_recebido"] + d["tarifa_envio"]
+    d["origem"] = d["origem"].fillna("excel").map({"excel": "Excel", "api": "API (estimativa)"}).fillna("Excel")
     cols = ["data_dt", "venda", "sku", "unidades", "estado", "situacao", "receita", "tarifa_venda", "frete",
-            "ajustes", "total", "custo_total", "lucro"]
+            "ajustes", "total", "custo_total", "lucro", "origem"]
     st.dataframe(d[cols], hide_index=True, width="stretch", column_config={
+        "origem": "Origem",
         "data_dt": st.column_config.DatetimeColumn("Data", format="DD/MM/YYYY HH:mm"), "venda": "Nº da venda",
         "sku": "SKU", "unidades": "Un.", "estado": "Estado", "situacao": "Situação",
         "receita": st.column_config.NumberColumn("Receita", format="R$ %.2f"),
