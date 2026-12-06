@@ -1,0 +1,8 @@
+.streamlit/secrets.toml
+vendas.db
+__pycache__/
+*.pyc
+banco_vendas.xlsx
+banco_vendas.backup.xlsx
+~gravando_*.xlsx
+*.db

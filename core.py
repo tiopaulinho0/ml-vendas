@@ -1,0 +1,418 @@
+"""Lógica do sistema: banco SQLite, importação da planilha do ML, custos com histórico e relatórios."""
+import io
+import os
+import re
+import sqlite3
+from datetime import date, datetime
+
+import numpy as np
+import pandas as pd
+
+DB_PATH = "vendas.db"
+
+MESES = {"janeiro": 1, "fevereiro": 2, "março": 3, "abril": 4, "maio": 5, "junho": 6, "julho": 7,
+         "agosto": 8, "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12}
+
+_COLS_VENDAS = """
+    venda TEXT NOT NULL,            -- nº da venda (pedido)
+    pacote TEXT,                    -- nº do pacote, quando o pedido veio agrupado
+    data TEXT NOT NULL,             -- ISO: 2026-10-05T12:12:00
+    estado TEXT,
+    sku TEXT NOT NULL,
+    anuncio TEXT, titulo TEXT, variacao TEXT,
+    unidades INTEGER NOT NULL,
+    receita {R}, tarifa_venda {R}, frete_recebido {R}, tarifa_envio {R},
+    ajustes {R},                    -- bônus, reembolsos parciais, acréscimos e outros descontos do ML
+    total {R},                      -- valor líquido que o ML informa (já com tudo)
+    cancelada INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(venda, sku)
+"""
+_COLS_CUSTOS = """
+    sku TEXT NOT NULL,
+    custo {R} NOT NULL,             -- custo unitário
+    vigencia_inicio TEXT NOT NULL,  -- vale a partir deste dia (AAAA-MM-DD)
+    criado_em TEXT NOT NULL,
+    UNIQUE(sku, vigencia_inicio)
+"""
+
+
+def _schema(pg):
+    real, pk = ("DOUBLE PRECISION", "BIGSERIAL PRIMARY KEY") if pg else ("REAL", "INTEGER PRIMARY KEY AUTOINCREMENT")
+    return (f"CREATE TABLE IF NOT EXISTS vendas(id {pk}, {_COLS_VENDAS.format(R=real)});\n"
+            f"CREATE TABLE IF NOT EXISTS custos(id {pk}, {_COLS_CUSTOS.format(R=real)});")
+
+
+class Banco:
+    """Camada fina para o resto do código funcionar igual em SQLite (local) e Postgres (nuvem).
+
+    O SQL é escrito com '?'; no Postgres ele é convertido para '%s'. Se a conexão cair
+    (o banco gratuito "dorme" quando fica parado), reconecta sozinho uma vez.
+    """
+
+    def __init__(self, url=None, path=None):
+        self.url, self.path = url, path or DB_PATH
+        self.pg = bool(url)
+        self._abrir()
+
+    def _abrir(self):
+        if self.pg:
+            import psycopg2
+            self.con = psycopg2.connect(self.url, connect_timeout=20)
+        else:
+            self.con = sqlite3.connect(self.path, check_same_thread=False)
+
+    def _erros_conexao(self):
+        if not self.pg:
+            return ()
+        import psycopg2
+        return (psycopg2.OperationalError, psycopg2.InterfaceError)
+
+    def _com_retry(self, fn):
+        try:
+            return fn()
+        except self._erros_conexao():
+            try:
+                self.con.close()
+            except Exception:
+                pass
+            self._abrir()
+            return fn()
+        except Exception:
+            if self.pg:
+                self.con.rollback()  # não deixa a conexão presa numa transação com erro
+            raise
+
+    def _sql(self, sql):
+        return sql.replace("?", "%s") if self.pg else sql
+
+    def execute(self, sql, params=()):
+        def run():
+            cur = self.con.cursor()
+            p = tuple(params)
+            cur.execute(self._sql(sql), p if (p or not self.pg) else None)
+            return cur
+        return self._com_retry(run)
+
+    def executemany(self, sql, linhas):
+        def run():
+            cur = self.con.cursor()
+            if self.pg:
+                from psycopg2.extras import execute_batch
+                execute_batch(cur, self._sql(sql), linhas, page_size=200)
+            else:
+                cur.executemany(sql, linhas)
+            return cur
+        return self._com_retry(run)
+
+    def commit(self):
+        self._com_retry(self.con.commit)
+
+    def df(self, sql, params=()):
+        cur = self.execute(sql, params)
+        cols = [d[0] for d in cur.description]
+        out = pd.DataFrame(cur.fetchall(), columns=cols)
+        if self.pg:
+            self.con.commit()  # encerra a transação de leitura
+        return out
+
+    def criar_tabelas(self):
+        if self.pg:
+            self.execute(_schema(True))
+        else:
+            self.con.executescript(_schema(False))
+        self.commit()
+
+
+def conectar(path=None, url=None):
+    """Postgres se houver URL (parâmetro ou variável DATABASE_URL); senão SQLite local."""
+    url = url or os.environ.get("DATABASE_URL")
+    b = Banco(url=url, path=path)
+    b.criar_tabelas()
+    return b
+
+
+# --------------------------------------------------------------------------- importação
+def _num(x):
+    s = str(x).strip()
+    if s in ("", "nan", "None"):
+        return 0.0
+    if "," in s and "." not in s:
+        s = s.replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
+
+
+def _data(s):
+    m = re.search(r"(\d{1,2}) de (\w+) de (\d{4}) (\d{2}):(\d{2})", str(s), flags=re.I)
+    if not m:
+        raise ValueError(f"Data não reconhecida: {s!r}")
+    d, mes, a, h, mi = m.groups()
+    return datetime(int(a), MESES[mes.lower()], int(d), int(h), int(mi)).isoformat()
+
+
+def _ratear(valor, pesos):
+    """Divide 'valor' proporcionalmente aos pesos, fechando os centavos na última linha."""
+    tot = sum(pesos)
+    pesos = [1.0] * len(pesos) if tot == 0 else pesos
+    tot = sum(pesos)
+    partes = [round(valor * p / tot, 2) for p in pesos]
+    partes[-1] = round(valor - sum(partes[:-1]), 2)
+    return partes
+
+
+COLUNAS = {  # nome na planilha -> chave interna (usa a 1ª ocorrência de cada nome)
+    "N.º de venda": "venda", "Data de venda": "data", "Estado": "estado", "Unidades": "un",
+    "Receita por produtos (BRL)": "receita", "Tarifa de venda e impostos (BRL)": "tarifa_venda",
+    "Receita por envio (BRL)": "frete_recebido", "Tarifas de envio (BRL)": "tarifa_envio",
+    "Cancelamentos e reembolsos (BRL)": "cancel", "Total (BRL)": "total", "SKU": "sku",
+    "# de anúncio": "anuncio", "Título do anúncio": "titulo", "Variação": "variacao",
+    "Preço unitário de venda do anúncio (BRL)": "preco_unit",
+}
+
+
+def ler_planilha(arquivo):
+    """Lê o Excel de vendas do Mercado Livre e devolve um DataFrame com 1 linha por produto vendido.
+
+    Pedidos em pacote vêm como uma linha-cabeçalho (com todo o dinheiro) seguida de linhas por
+    produto (sem valores): o dinheiro do cabeçalho é rateado entre os produtos pelo preço.
+    Dados pessoais dos compradores nunca são lidos.
+    """
+    raw = pd.read_excel(arquivo, header=None, dtype=str).fillna("")
+    topo = raw.index[raw[0].str.strip() == "N.º de venda"]
+    if len(topo) == 0:
+        raise ValueError("Não encontrei o cabeçalho 'N.º de venda'. É o relatório de vendas do Mercado Livre?")
+    h = topo[0]
+    pos = {}
+    for i, nome in enumerate(raw.iloc[h].tolist()):
+        if nome in COLUNAS and COLUNAS[nome] not in pos:
+            pos[COLUNAS[nome]] = i
+    faltam = [n for n, k in COLUNAS.items() if k not in pos]
+    if faltam:
+        raise ValueError(f"Colunas não encontradas na planilha: {faltam}")
+    corpo = [{k: str(r[i]).strip() for k, i in pos.items()} for r in raw.iloc[h + 1:].itertuples(index=False)]
+    corpo = [r for r in corpo if r["venda"]]
+
+    linhas, i, n = [], 0, len(corpo)
+    while i < n:
+        r = corpo[i]
+        if r["un"] == "":  # cabeçalho de pacote: filhos = linhas seguintes sem dinheiro
+            filhos, j = [], i + 1
+            while j < n and corpo[j]["un"] != "" and corpo[j]["total"] == "" and _num(corpo[j]["receita"]) == 0:
+                filhos.append(corpo[j])
+                j += 1
+            if filhos:
+                linhas += _linhas_pacote(r, filhos)
+            i = j
+        else:
+            linhas.append(_linha(r, r, None))
+            i += 1
+    df = pd.DataFrame(linhas)
+    if df.empty:
+        raise ValueError("Nenhuma venda encontrada na planilha.")
+    return df
+
+
+def _cancelada(cab):
+    rec, canc = _num(cab["receita"]), _num(cab["cancel"])
+    return int(canc < 0 and abs(canc) >= 0.5 * rec)
+
+
+def _linha(cab, r, pacote, partes=None):
+    un = int(_num(r["un"]))
+    base = {
+        "venda": r["venda"], "pacote": pacote, "data": _data(r["data"]), "estado": r["estado"],
+        "sku": r["sku"] or r["anuncio"] or "(sem SKU)", "anuncio": r["anuncio"], "titulo": r["titulo"],
+        "variacao": r["variacao"], "unidades": un, "cancelada": _cancelada(cab),
+    }
+    p = partes or {k: _num(cab[k]) for k in ("receita", "tarifa_venda", "frete_recebido", "tarifa_envio", "total")}
+    base.update(p)
+    base["ajustes"] = round(base["total"] - base["receita"] - base["tarifa_venda"]
+                            - base["frete_recebido"] - base["tarifa_envio"], 2)
+    return base
+
+
+def _linhas_pacote(cab, filhos):
+    pesos = [_num(f["preco_unit"]) * _num(f["un"]) for f in filhos]
+    campos = {k: _ratear(_num(cab[k]), pesos) for k in ("receita", "tarifa_venda", "frete_recebido", "tarifa_envio", "total")}
+    return [_linha(cab, f, cab["venda"], {k: campos[k][i] for k in campos}) for i, f in enumerate(filhos)]
+
+
+def importar(conn, df):
+    """Grava as vendas. Reimportar o mesmo período não duplica: atualiza (status e valores mudam com o tempo)."""
+    cols = ["venda", "pacote", "data", "estado", "sku", "anuncio", "titulo", "variacao", "unidades", "receita",
+            "tarifa_venda", "frete_recebido", "tarifa_envio", "ajustes", "total", "cancelada"]
+    upd = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in ("venda", "sku"))
+    sql = (f"INSERT INTO vendas({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
+           f"ON CONFLICT(venda, sku) DO UPDATE SET {upd}")
+    ex = conn.df("SELECT venda, sku FROM vendas")
+    existentes = set(zip(ex["venda"], ex["sku"]))
+    registros = df.to_dict("records")
+    atualizadas = sum((r["venda"], r["sku"]) in existentes for r in registros)
+    conn.executemany(sql, [tuple(r[c] for c in cols) for r in registros])
+    conn.commit()
+    return len(registros) - atualizadas, atualizadas
+
+
+# --------------------------------------------------------------------------- custos
+def salvar_custo(conn, sku, custo, vigencia):
+    """Grava custo unitário vigente a partir de 'vigencia'. Vendas anteriores a essa data não mudam."""
+    conn.execute(
+        "INSERT INTO custos(sku, custo, vigencia_inicio, criado_em) VALUES(?,?,?,?) "
+        "ON CONFLICT(sku, vigencia_inicio) DO UPDATE SET custo=excluded.custo, criado_em=excluded.criado_em",
+        (sku, float(custo), pd.Timestamp(vigencia).date().isoformat(), datetime.now().isoformat(timespec="seconds")))
+    conn.commit()
+
+
+def substituir_historico(conn, sku, custo, vigencia):
+    """Apaga o histórico do SKU e deixa um único custo (corrige também as vendas antigas)."""
+    conn.execute("DELETE FROM custos WHERE sku=?", (sku,))
+    salvar_custo(conn, sku, custo, vigencia)
+
+
+def apagar_custo(conn, custo_id):
+    conn.execute("DELETE FROM custos WHERE id=?", (int(custo_id),))
+    conn.commit()
+
+
+def historico_custos(conn, sku=None):
+    q = "SELECT id, sku, custo, vigencia_inicio FROM custos"
+    args = ()
+    if sku:
+        q, args = q + " WHERE sku=?", (sku,)
+    return conn.df(q + " ORDER BY sku, vigencia_inicio DESC", args)
+
+
+# --------------------------------------------------------------------------- dados + custo
+def carregar(conn):
+    """Vendas com o custo vigente na data de cada venda (merge_asof) e o lucro calculado."""
+    v = conn.df("SELECT * FROM vendas")
+    if v.empty:
+        return v
+    v["data_dt"] = pd.to_datetime(v["data"])
+    v["dia"] = v["data_dt"].dt.normalize()
+    v["cancelada"] = v["cancelada"].astype(bool)
+    c = conn.df("SELECT sku, custo, vigencia_inicio FROM custos")
+    v = v.sort_values("dia")
+    if c.empty:
+        v["custo_unit"] = np.nan
+    else:
+        c["vig"] = pd.to_datetime(c["vigencia_inicio"])
+        c = c.sort_values("vig")[["sku", "custo", "vig"]]
+        v = pd.merge_asof(v, c, left_on="dia", right_on="vig", by="sku", direction="backward")
+        v = v.rename(columns={"custo": "custo_unit"}).drop(columns="vig")
+    v["sem_custo"] = v["custo_unit"].isna() & ~v["cancelada"]
+    # cancelada/devolvida: o produto volta ao estoque, então não há custo de mercadoria
+    v["custo_total"] = np.where(v["cancelada"], 0.0, v["custo_unit"] * v["unidades"])
+    v["lucro"] = np.where(v["sem_custo"], np.nan, v["total"] - v["custo_total"])
+    return v.sort_values("data_dt", ascending=False).reset_index(drop=True)
+
+
+def skus_sem_custo(v):
+    """SKUs com vendas sem custo vigente na data da venda."""
+    if v.empty:
+        return pd.DataFrame(columns=["sku", "produto", "vendas", "desde"])
+    s = v[v["sem_custo"]]
+    g = s.groupby("sku").agg(vendas=("venda", "count"), desde=("dia", "min"), titulo=("titulo", "first")).reset_index()
+    g["produto"] = g["titulo"].str.slice(0, 60)
+    return g.drop(columns="titulo").sort_values("vendas", ascending=False).reset_index(drop=True)
+
+
+def nomes_produtos(v):
+    return v.sort_values("data_dt").groupby("sku")["titulo"].last().str.slice(0, 60).to_dict() if not v.empty else {}
+
+
+# --------------------------------------------------------------------------- relatórios
+def _periodo(dt, freq):
+    d = dt.dt.normalize()
+    if freq == "Total":
+        return pd.Series(d.min(), index=d.index)
+    if freq == "Semanal":  # semana começa na segunda
+        return d - pd.to_timedelta(d.dt.weekday, unit="D")
+    if freq == "Mensal":
+        return d.dt.to_period("M").dt.to_timestamp()
+    return d
+
+
+def _rotulo(p, freq):
+    if freq == "Total":
+        return "Período filtrado"
+    if freq == "Mensal":
+        return p.strftime("%m/%Y")
+    if freq == "Semanal":
+        return f"{p:%d/%m} a {p + pd.Timedelta(days=6):%d/%m/%Y}"
+    return p.strftime("%d/%m/%Y")
+
+
+COLS_REL = ["vendas", "unidades", "receita", "tarifa_venda", "frete", "ajustes", "liquido", "custo",
+            "perdas_canceladas", "lucro", "margem", "canceladas", "sem_custo"]
+
+
+def relatorio(v, freq="Mensal", por_produto=False):
+    """Uma linha por período (e por SKU, se pedido). Ordem: período mais recente primeiro.
+
+    receita..liquido = só vendas efetivas (liquido = o que o ML repassa);
+    lucro = liquido - custo + perdas_canceladas, somente das vendas com custo cadastrado;
+    margem = lucro / receita das vendas com custo cadastrado.
+    """
+    if v.empty:
+        return pd.DataFrame()
+    d = v.copy()
+    d["_p"] = _periodo(d["data_dt"], freq)
+    ef = ~d["cancelada"]
+    ok = ef & ~d["sem_custo"]
+    d["vendas"] = ef.astype(int)
+    d["u"] = np.where(ef, d["unidades"], 0)
+    for c in ("receita", "tarifa_venda", "ajustes"):
+        d[f"_{c}"] = np.where(ef, d[c], 0.0)
+    d["_frete"] = np.where(ef, d["frete_recebido"] + d["tarifa_envio"], 0.0)
+    d["_liq"] = np.where(ef, d["total"], 0.0)
+    d["_custo"] = np.where(ef, d["custo_total"].fillna(0), 0.0)
+    d["_perdas"] = np.where(d["cancelada"], d["total"], 0.0)
+    d["_lucro"] = np.where(ok, d["total"] - d["custo_total"], 0.0) + np.where(d["cancelada"], d["total"], 0.0)
+    d["_rec_ok"] = np.where(ok, d["receita"], 0.0)
+    d["canceladas"] = d["cancelada"].astype(int)
+    d["sem_custo"] = d["sem_custo"].astype(int)
+    chaves = ["_p"] + (["sku"] if por_produto else [])
+    g = d.groupby(chaves).agg(
+        vendas=("vendas", "sum"), unidades=("u", "sum"), receita=("_receita", "sum"),
+        tarifa_venda=("_tarifa_venda", "sum"), frete=("_frete", "sum"), ajustes=("_ajustes", "sum"),
+        liquido=("_liq", "sum"), custo=("_custo", "sum"), perdas_canceladas=("_perdas", "sum"),
+        lucro=("_lucro", "sum"), _rec_ok=("_rec_ok", "sum"), canceladas=("canceladas", "sum"),
+        sem_custo=("sem_custo", "sum")).reset_index()
+    g["margem"] = np.where(g["_rec_ok"] > 0, g["lucro"] / g["_rec_ok"] * 100, np.nan)
+    g = g.sort_values(chaves, ascending=[False] + [True] * por_produto).drop(columns="_rec_ok")
+    g.insert(0, "periodo", g["_p"].map(lambda p: _rotulo(p, freq)))
+    g = g.drop(columns="_p")
+    return g.round(2)
+
+
+def linha_total(rel, por_produto=False):
+    """Linha 'TOTAL' somando o relatório (margem recalculada pela receita com custo)."""
+    if rel.empty:
+        return rel
+    s = rel[[c for c in COLS_REL if c != "margem"]].sum()
+    out = {"periodo": "TOTAL", **s.to_dict()}
+    if por_produto:
+        out["sku"] = ""
+    return out
+
+
+def totais_conta(v):
+    """Totais gerais para os cartões do topo."""
+    r = relatorio(v, "Mensal", False)
+    if r.empty:
+        return {}
+    t = linha_total(r)
+    rec_ok = float(v.loc[~v["cancelada"] & ~v["sem_custo"], "receita"].sum())
+    t["margem"] = t["lucro"] / rec_ok * 100 if rec_ok else float("nan")
+    return t
+
+
+def excel_bytes(abas: dict):
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for nome, df in abas.items():
+            df.to_excel(w, sheet_name=nome[:31], index=False)
+    return buf.getvalue()
