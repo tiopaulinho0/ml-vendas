@@ -21,9 +21,9 @@ ou no seu computador.
    ```
    DATABASE_URL = "postgresql://USUARIO:SENHA@HOST/BANCO?sslmode=require"
 
-   [login]
-   usuario = "seu_usuario"
-   senha = "uma senha longa"
+   [usuarios]              # uma linha por pessoa: nome = "senha"
+   paulo = "uma senha longa"
+   maria = "outra senha longa"
 
    [mercadolivre]          # opcional: só para buscar vendas pela API
    app_id = "número da aplicação no DevCenter"
@@ -41,6 +41,8 @@ Confira no rodapé do menu lateral: deve aparecer **Banco: nuvem (Postgres)**. S
 - Recarregar a página (F5) pede o login de novo.
 - Após 5 senhas erradas em 15 minutos, o login é bloqueado por 15 minutos.
 - Use uma senha longa e única. Quem tiver o endereço do app vê a tela de login, e só ela.
+- Para dar acesso a alguém, acrescente uma linha em `[usuarios]` nos Secrets; para tirar, apague a linha
+  (a pessoa é desconectada na próxima vez que mexer no painel). O formato antigo `[login]` continua valendo.
 
 ## Rodar no seu computador (opcional)
 ```
