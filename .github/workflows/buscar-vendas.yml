@@ -1,0 +1,39 @@
+# Busca as vendas novas do Mercado Livre todo dia e grava no banco do painel.
+# Precisa dos Secrets do repositório: DATABASE_URL, ML_APP_ID, ML_CLIENT_SECRET, ML_REDIRECT_URI.
+name: Buscar vendas do Mercado Livre
+
+on:
+  schedule:
+    - cron: "17 9 * * *"     # 09:17 UTC = 06:17 em Brasília
+  workflow_dispatch:          # botão "Run workflow" para rodar na hora
+    inputs:
+      dias:
+        description: "Quantos dias para trás buscar"
+        default: "7"
+
+concurrency:
+  group: buscar-vendas
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  buscar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências
+        run: pip install pandas numpy openpyxl psycopg2-binary requests
+      - name: Buscar vendas
+        run: python buscar_vendas.py
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ML_APP_ID: ${{ secrets.ML_APP_ID }}
+          ML_CLIENT_SECRET: ${{ secrets.ML_CLIENT_SECRET }}
+          ML_REDIRECT_URI: ${{ secrets.ML_REDIRECT_URI }}
+          DIAS: ${{ github.event.inputs.dias || '7' }}

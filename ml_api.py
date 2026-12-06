@@ -118,6 +118,11 @@ def _access_token(conn, cfg):
     try:
         novo = _token(cfg, {"grant_type": "refresh_token", "refresh_token": t["refresh_token"]})
     except ErroML as e:
+        # o painel e a busca automática usam os mesmos tokens: se o outro acabou de renovar, o refresh
+        # token antigo deixa de valer. Nesse caso, usa o token novo que o outro gravou no banco.
+        agora = tokens(conn)
+        if agora and agora.get("refresh_token") != t["refresh_token"] and time.time() < agora["expira"]:
+            return agora["access_token"]
         desconectar(conn)
         raise ErroML(f"Não consegui renovar o acesso; conecte de novo. Detalhe: {e}") from None
     _salvar_tokens(conn, {**novo, "user_id": novo.get("user_id", t.get("user_id"))})
@@ -181,7 +186,11 @@ def buscar_pedidos(cli, seller_id, inicio, fim, progresso=None):
             if not res or offset >= total:
                 break
         ini = ate + pd.Timedelta(days=1)
-    return pedidos
+    # o mesmo pedido nunca conta duas vezes (ex.: a paginação mudou porque entrou venda nova no meio da busca)
+    unicos = {}
+    for p in pedidos:
+        unicos[p["id"]] = p
+    return list(unicos.values())
 
 
 def custo_envio(cli, shipping_id):
@@ -248,7 +257,7 @@ def pedidos_para_vendas(pedidos, fretes):
     return df.drop(columns="_ship")
 
 
-def sincronizar(conn, cfg, inicio, fim, progresso=None):
+def sincronizar(conn, cfg, inicio, fim, progresso=None, rotulo=""):
     """Busca os pedidos do período e grava os que faltam no banco. Devolve um resumo."""
     cli = Cliente(conn, cfg)
     t = tokens(conn)
@@ -268,6 +277,9 @@ def sincronizar(conn, cfg, inicio, fim, progresso=None):
             progresso(f"Consultando fretes: {i} de {len(envios)}")
     df = pedidos_para_vendas(pedidos, fretes)
     novas, canceladas = core.importar_api(conn, df)
-    core.gravar_config(conn, "ml_ultima_sincronizacao", datetime.now(BRT).strftime("%d/%m/%Y %H:%M"))
+    quando = datetime.now(BRT).strftime("%d/%m/%Y %H:%M")
+    core.gravar_config(conn, "ml_ultima_sincronizacao", f"{quando} {rotulo}".strip())
+    core.gravar_config(conn, "ml_ultimo_resultado", f"{len(pedidos)} pedidos, {novas} venda(s) nova(s), "
+                                                     f"{canceladas} cancelada(s)")
     return {"pedidos": len(pedidos), "novas": novas, "canceladas": canceladas,
             "sem_frete": sum(1 for v in fretes.values() if not v)}

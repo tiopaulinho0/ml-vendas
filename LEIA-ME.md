@@ -58,11 +58,25 @@ Sem `DATABASE_URL`, usa o arquivo `vendas.db` (faça backup dele).
    pela API, sem baixar o Excel. Esses valores são estimativas até o Excel do mês ser importado.
 3. **Custos → Custo dos produtos**: preencha o custo dos SKUs marcados em vermelho.
 4. **Custos → Publicidade**: lance o gasto do mês com Product Ads (conta inteira ou por SKU).
-5. **Relatórios**: escolha período, agrupamento e, se quiser, um ou mais produtos. Baixe em Excel se quiser.
+5. **Custos → Imposto**: cadastre a alíquota que você paga sobre o faturamento (ex.: DAS do Simples).
+6. **Relatórios** e **Ranking de produtos**: escolha período, agrupamento e produtos. Baixe em Excel se quiser.
+7. **Calculadora de preço**: preço mínimo para a margem desejada e simulação de quanto sobra em cada preço.
+
+## Busca automática diária (GitHub Actions)
+Todo dia às 06:17 (Brasília) o GitHub roda `buscar_vendas.py`, que traz os pedidos dos últimos 7 dias
+pela API e grava no banco. Para funcionar:
+1. Conecte o painel ao Mercado Livre uma vez (menu **Mercado Livre**).
+2. No GitHub: **Settings → Secrets and variables → Actions → New repository secret**, crie os 4 secrets:
+   `DATABASE_URL`, `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI` (os mesmos valores dos Secrets do Streamlit).
+3. Para testar na hora: aba **Actions → Buscar vendas do Mercado Livre → Run workflow**.
+
+O GitHub pausa agendamentos de repositórios sem nenhuma alteração por 60 dias; se isso acontecer,
+basta reativar em **Actions**.
 
 ## Regras de cálculo
 - Líquido = coluna "Total (BRL)" do ML (já com tarifa, frete, bônus e reembolsos).
-- Lucro = Líquido − custo unitário vigente na data da venda × unidades.
+- Lucro = Líquido − custo unitário vigente na data da venda × unidades − imposto.
+- Imposto = receita × alíquota vigente na data da venda (vendas canceladas não pagam).
 - Venda cancelada/devolvida: sem custo de mercadoria (volta ao estoque); prejuízo de frete aparece em "Perdas em canceladas".
 - Pedido em pacote: valores do pacote rateados entre os produtos pelo preço.
 - Venda sem custo cadastrado: fica fora do lucro e da margem até você cadastrar.

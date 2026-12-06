@@ -43,7 +43,9 @@ def _schema(pg):
             f"CREATE TABLE IF NOT EXISTS custos(id {pk}, {_COLS_CUSTOS.format(R=real)});\n"
             "CREATE TABLE IF NOT EXISTS config(chave TEXT PRIMARY KEY, valor TEXT);\n"
             f"CREATE TABLE IF NOT EXISTS publicidade(id {pk}, mes TEXT NOT NULL, "  # mes = AAAA-MM
-            f"sku TEXT NOT NULL DEFAULT '', valor {real} NOT NULL, criado_em TEXT NOT NULL, UNIQUE(mes, sku));")
+            f"sku TEXT NOT NULL DEFAULT '', valor {real} NOT NULL, criado_em TEXT NOT NULL, UNIQUE(mes, sku));\n"
+            f"CREATE TABLE IF NOT EXISTS impostos(id {pk}, vigencia_inicio TEXT NOT NULL UNIQUE, "  # AAAA-MM-DD
+            f"aliquota {real} NOT NULL, criado_em TEXT NOT NULL);")
 
 
 class Banco:
@@ -132,7 +134,7 @@ class Banco:
         self.commit()
 
 
-VERSAO_TABELAS = 3  # aumente sempre que mudar _schema / criar_tabelas
+VERSAO_TABELAS = 4  # aumente sempre que mudar _schema / criar_tabelas
 
 
 def garantir_tabelas(conn):
@@ -378,8 +380,47 @@ def carregar(conn):
     v["sem_custo"] = v["custo_unit"].isna() & ~v["cancelada"]
     # cancelada/devolvida: o produto volta ao estoque, então não há custo de mercadoria
     v["custo_total"] = np.where(v["cancelada"], 0.0, v["custo_unit"] * v["unidades"])
-    v["lucro"] = np.where(v["sem_custo"], np.nan, v["total"] - v["custo_total"])
+    v = aplicar_imposto(v, listar_impostos(conn))
+    v["lucro"] = np.where(v["sem_custo"], np.nan, v["total"] - v["custo_total"] - v["imposto"])
     return v.sort_values("data_dt", ascending=False).reset_index(drop=True)
+
+
+# --------------------------------------------------------------------------- imposto sobre a venda
+def salvar_imposto(conn, aliquota, vigencia):
+    """Alíquota (%) sobre a receita das vendas a partir de 'vigencia'. Vendas anteriores não mudam."""
+    conn.execute(
+        "INSERT INTO impostos(vigencia_inicio, aliquota, criado_em) VALUES(?,?,?) "
+        "ON CONFLICT(vigencia_inicio) DO UPDATE SET aliquota=excluded.aliquota, criado_em=excluded.criado_em",
+        (pd.Timestamp(vigencia).date().isoformat(), float(aliquota), datetime.now().isoformat(timespec="seconds")))
+    conn.commit()
+
+
+def apagar_imposto(conn, imposto_id):
+    conn.execute("DELETE FROM impostos WHERE id=?", (int(imposto_id),))
+    conn.commit()
+
+
+def listar_impostos(conn):
+    return conn.df("SELECT id, vigencia_inicio, aliquota FROM impostos ORDER BY vigencia_inicio DESC")
+
+
+def aplicar_imposto(v, impostos):
+    """Coloca em cada venda a alíquota vigente na data dela e o valor do imposto (receita × alíquota).
+    Venda cancelada/devolvida não paga imposto; antes da primeira alíquota cadastrada, imposto = 0."""
+    v = v.copy()
+    if impostos is None or impostos.empty or v.empty:
+        v["aliquota"] = 0.0
+    else:
+        i = impostos.copy()
+        i["vig"] = pd.to_datetime(i["vigencia_inicio"]).astype(v["dia"].dtype)
+        i = i.sort_values("vig")[["vig", "aliquota"]]
+        ordem = v.index
+        v = pd.merge_asof(v.sort_values("dia").reset_index(), i, left_on="dia", right_on="vig",
+                          direction="backward").set_index("index").drop(columns="vig").loc[ordem]
+        v.index.name = None
+        v["aliquota"] = v["aliquota"].fillna(0.0)
+    v["imposto"] = np.where(v["cancelada"], 0.0, v["receita"] * v["aliquota"] / 100)
+    return v
 
 
 def skus_sem_custo(v):
@@ -493,7 +534,7 @@ def _rotulo(p, freq):
 
 
 COLS_REL = ["vendas", "unidades", "preco_medio", "receita", "tarifa_venda", "frete", "ajustes", "liquido", "custo",
-            "perdas_canceladas", "lucro", "publicidade", "lucro_final", "margem", "tacos", "canceladas", "sem_custo"]
+            "imposto", "perdas_canceladas", "lucro", "publicidade", "lucro_final", "margem", "tacos", "canceladas", "sem_custo"]
 _SOMAVEIS = [c for c in COLS_REL if c not in ("preco_medio", "margem", "tacos")]
 
 
@@ -501,7 +542,8 @@ def relatorio(v, freq="Mensal", por_produto=False, pub=None):
     """Uma linha por período (e por SKU, se pedido). Ordem: período mais recente primeiro.
 
     receita..liquido = só vendas efetivas (liquido = o que o ML repassa);
-    lucro = liquido - custo + perdas_canceladas, somente das vendas com custo cadastrado;
+    imposto = receita × alíquota vigente (vendas efetivas);
+    lucro = liquido - custo - imposto + perdas_canceladas, somente das vendas com custo cadastrado;
     publicidade = saída de publicidade_rateada() (já filtrada pelos SKUs mostrados);
     lucro_final = lucro - publicidade; margem = lucro_final / receita das vendas com custo;
     preco_medio = receita / unidades; tacos = publicidade / receita.
@@ -523,15 +565,19 @@ def relatorio(v, freq="Mensal", por_produto=False, pub=None):
         d["_frete"] = np.where(ef, d["frete_recebido"] + d["tarifa_envio"], 0.0)
         d["_liq"] = np.where(ef, d["total"], 0.0)
         d["_custo"] = np.where(ef, d["custo_total"].fillna(0), 0.0)
+        imp = d["imposto"] if "imposto" in d.columns else 0.0
+        d["_imposto"] = np.where(ef, imp, 0.0)
         d["_perdas"] = np.where(d["cancelada"], d["total"], 0.0)
-        d["_lucro"] = np.where(ok, d["total"] - d["custo_total"], 0.0) + np.where(d["cancelada"], d["total"], 0.0)
+        d["_lucro"] = (np.where(ok, d["total"] - d["custo_total"] - d["_imposto"], 0.0)
+                       + np.where(d["cancelada"], d["total"], 0.0))
         d["_rec_ok"] = np.where(ok, d["receita"], 0.0)
         d["canceladas"] = d["cancelada"].astype(int)
         d["sem_custo"] = d["sem_custo"].astype(int)
         g = d.groupby(chaves).agg(
             vendas=("vendas", "sum"), unidades=("u", "sum"), receita=("_receita", "sum"),
             tarifa_venda=("_tarifa_venda", "sum"), frete=("_frete", "sum"), ajustes=("_ajustes", "sum"),
-            liquido=("_liq", "sum"), custo=("_custo", "sum"), perdas_canceladas=("_perdas", "sum"),
+            liquido=("_liq", "sum"), custo=("_custo", "sum"), imposto=("_imposto", "sum"),
+            perdas_canceladas=("_perdas", "sum"),
             lucro=("_lucro", "sum"), _rec_ok=("_rec_ok", "sum"), canceladas=("canceladas", "sum"),
             sem_custo=("sem_custo", "sum")).reset_index()
     if pub is not None and not pub.empty:
@@ -569,6 +615,52 @@ def linha_total(rel, por_produto=False):
     if por_produto:
         out["sku"] = ""
     return out
+
+
+# --------------------------------------------------------------------------- calculadora de preço
+def simular_preco(preco, custo, extra=0.0, comissao=0.0, fixo=0.0, frete=0.0, imposto=0.0, publicidade=0.0):
+    """Quanto sobra de uma unidade vendida a 'preco'. Percentuais em % do preço; valores em R$ por unidade."""
+    linhas = {
+        "Preço de venda": preco,
+        "Tarifa de venda (comissão)": -preco * comissao / 100,
+        "Custo fixo/operacional do ML": -fixo,
+        "Frete pago por você": -frete,
+        "Imposto": -preco * imposto / 100,
+        "Publicidade": -preco * publicidade / 100,
+        "Custo do produto": -custo,
+        "Embalagem e outros": -extra,
+    }
+    lucro = sum(linhas.values())
+    return {"linhas": linhas, "lucro": lucro, "margem": lucro / preco * 100 if preco else float("nan")}
+
+
+def preco_minimo(custo, margem_desejada, extra=0.0, comissao=0.0, fixo=0.0, frete=0.0, imposto=0.0,
+                 publicidade=0.0):
+    """Menor preço que deixa 'margem_desejada' (% do preço) de lucro. None se for impossível
+    (os percentuais somados chegam a 100% do preço)."""
+    pct_total = (comissao + imposto + publicidade + margem_desejada) / 100
+    if pct_total >= 1:
+        return None
+    return (custo + extra + fixo + frete) / (1 - pct_total)
+
+
+def historico_sku(v, sku, dias=90):
+    """Médias reais do SKU nas vendas efetivas dos últimos 'dias' (a partir da venda mais recente dele):
+    preço médio, tarifa em % do preço, frete por unidade, publicidade não entra (vem do rateio)."""
+    s = v[(v["sku"] == sku) & ~v["cancelada"]]
+    if s.empty:
+        return None
+    s = s[s["dia"] >= s["dia"].max() - pd.Timedelta(days=dias)]
+    un, rec = s["unidades"].sum(), s["receita"].sum()
+    if not un or not rec:
+        return None
+    ult = s.sort_values("data_dt").iloc[-1]
+    return {"vendas": len(s), "unidades": int(un), "preco_medio": rec / un,
+            "comissao": -s["tarifa_venda"].sum() / rec * 100,
+            "frete": -(s["frete_recebido"] + s["tarifa_envio"]).sum() / un,
+            "custo": float(ult["custo_unit"]) if pd.notna(ult.get("custo_unit")) else None,
+            "aliquota": float(ult["aliquota"]) if "aliquota" in s.columns else 0.0,
+            "desde": s["dia"].min(), "ate": s["dia"].max()}
 
 
 CRITERIOS_RANKING = {"lucro": "lucro_final", "margem": "margem", "unidades": "unidades", "receita": "receita"}

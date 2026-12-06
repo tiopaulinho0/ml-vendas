@@ -29,7 +29,7 @@ h1, h2, h3 {{letter-spacing: -0.01em;}}
 .topo .s {{font-size: 0.95rem; color: {TEXTO}; opacity: 0.8;}}
 [data-testid="stSidebar"] {{border-right: 1px solid #E0E0E0;}}
 [data-testid="stSidebar"] [data-testid="stRadio"] label p {{font-size: 1rem;}}
-.cards {{display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 6px 0 18px 0;}}
+.cards {{display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 6px 0 18px 0;}}
 @media (max-width: 1100px) {{.cards {{grid-template-columns: repeat(3, minmax(0, 1fr));}}}}
 @media (max-width: 640px)  {{.cards {{grid-template-columns: repeat(2, minmax(0, 1fr));}}}}
 .card {{background: #FFFFFF; color: {TEXTO}; border-radius: 10px; padding: 14px 16px;
@@ -153,7 +153,7 @@ sem = core.skus_sem_custo(v)
 LABELS = {"periodo": "Período", "sku": "SKU", "produto": "Produto", "vendas": "Vendas", "unidades": "Unidades",
           "preco_medio": "Preço médio (un.)", "receita": "Receita", "tarifa_venda": "Tarifa de venda",
           "frete": "Frete (líq.)", "ajustes": "Bônus/ajustes", "liquido": "Líquido recebido",
-          "custo": "Custo dos produtos", "perdas_canceladas": "Perdas em canceladas",
+          "custo": "Custo dos produtos", "imposto": "Imposto", "perdas_canceladas": "Perdas em canceladas",
           "lucro": "Lucro antes da publicidade", "publicidade": "Publicidade", "lucro_final": "Lucro",
           "margem": "Margem %", "tacos": "TACoS %", "canceladas": "Canceladas", "sem_custo": "Sem custo ⚠️"}
 CONTAGENS = ("vendas", "unidades", "canceladas", "sem_custo")
@@ -181,7 +181,7 @@ def avisar(msg):
 
 # ------------------------------------------------------------------ menu e avisos
 rotulo_custos = f"Custos ⚠️ ({len(sem)} sem custo)" if not sem.empty else "Custos"
-opcoes = ["Relatórios", "Ranking de produtos", rotulo_custos, "Importar vendas", "Mercado Livre", "Vendas"]
+opcoes = ["Relatórios", "Ranking de produtos", "Calculadora de preço", rotulo_custos, "Importar vendas", "Mercado Livre", "Vendas"]
 if st.session_state.get("menu") not in opcoes:  # o rótulo de Custos muda conforme os SKUs sem custo
     st.session_state.pop("menu", None)
 st.sidebar.markdown("### 📦 DUO Utilidades")
@@ -224,8 +224,41 @@ elif pagina.startswith("Custos"):
         st.info("Importe suas vendas primeiro.")
         st.stop()
 
-    aba = st.radio("Cadastro", ["📦 Custo dos produtos", "📣 Publicidade"], horizontal=True,
+    aba = st.radio("Cadastro", ["📦 Custo dos produtos", "📣 Publicidade", "🧾 Imposto"], horizontal=True,
                    label_visibility="collapsed", key="aba_custos")
+    if aba.startswith("🧾"):
+        st.subheader("Imposto sobre as vendas")
+        st.caption("A alíquota que você paga sobre o faturamento (no Simples Nacional, a alíquota efetiva do DAS; "
+                   "seu contador informa). O painel desconta **receita × alíquota** de cada venda efetiva. Se a "
+                   "alíquota mudar, cadastre a nova com a data em que passou a valer: as vendas anteriores não mudam.")
+        imps = core.listar_impostos(conn)
+        c1, c2 = st.columns(2)
+        aliq = c1.number_input("Alíquota (%)", min_value=0.0, max_value=50.0, step=0.01, format="%.2f",
+                               value=float(imps["aliquota"].iloc[0]) if not imps.empty else 6.0)
+        primeira_venda = v["dia"].min().date()
+        vig = c2.date_input("Vale para vendas a partir de", format="DD/MM/YYYY",
+                            value=primeira_venda if imps.empty else date.today().replace(day=1))
+        if imps.empty:
+            st.caption(f"Sugestão: use a data da primeira venda ({primeira_venda:%d/%m/%Y}) para o imposto valer "
+                       "para todo o histórico.")
+        if st.button("Salvar alíquota", type="primary"):
+            core.salvar_imposto(conn, aliq, vig)
+            avisar(f"Alíquota de {pct(aliq)} salva, valendo a partir de {vig:%d/%m/%Y}.")
+        st.divider()
+        st.subheader("Histórico de alíquotas")
+        if imps.empty:
+            st.info("Nenhuma alíquota cadastrada: hoje o lucro não desconta imposto.")
+        else:
+            show = imps.copy()
+            show["Vale a partir de"] = pd.to_datetime(show["vigencia_inicio"]).dt.strftime("%d/%m/%Y")
+            show["Alíquota"] = show["aliquota"].map(pct)
+            st.dataframe(show[["Vale a partir de", "Alíquota"]], hide_index=True)
+            rid = st.selectbox("Remover uma alíquota", imps["id"], format_func=lambda i: (
+                f"{show.loc[show['id'] == i, 'Vale a partir de'].iloc[0]} — {show.loc[show['id'] == i, 'Alíquota'].iloc[0]}"))
+            if st.button("Remover alíquota"):
+                core.apagar_imposto(conn, rid)
+                avisar("Alíquota removida.")
+        st.stop()
     if aba.startswith("📣"):
         st.subheader("Gasto com publicidade")
         st.caption("Onde encontrar: Mercado Livre → **Publicidade** → **Product Ads** → escolha o mês e veja o "
@@ -386,7 +419,9 @@ elif pagina == "Mercado Livre":
 
     ultima = core.ler_config(conn, "ml_ultima_sincronizacao")
     if ultima:
-        st.caption(f"Última busca: {ultima}")
+        res = core.ler_config(conn, "ml_ultimo_resultado")
+        st.caption(f"Última busca: {ultima}" + (f" — {res}" if res else "") +
+                   ". A busca automática roda todo dia às 06:17 (horário de Brasília) e traz os últimos 7 dias.")
     padrao_ini = min(v["dia"].max().date() - timedelta(days=3), date.today()) if not v.empty \
         else date.today() - timedelta(days=30)
     periodo = st.date_input("Buscar pedidos criados entre", value=(padrao_ini, date.today()), format="DD/MM/YYYY",
@@ -420,6 +455,96 @@ elif pagina == "Mercado Livre":
         ml_api.desconectar(conn)
         avisar("Painel desconectado do Mercado Livre.")
 
+# ------------------------------------------------------------------ calculadora de preço
+elif pagina == "Calculadora de preço":
+    st.caption("Descubra o preço mínimo para ter a margem que você quer, e quanto sobra em cada preço. "
+               "Escolha um produto para preencher com os números reais das suas vendas, ou digite tudo.")
+    skus = sorted(v["sku"].unique()) if not v.empty else []
+    sku = st.selectbox("Produto", [""] + skus, key="calc_sku",
+                       format_func=lambda s: "Produto novo (digitar os valores)" if s == ""
+                       else f"{s} — {nomes.get(s, '')[:50]}")
+    h = core.historico_sku(v, sku) if sku else None
+    imps = core.listar_impostos(conn)
+    aliq_atual = float(imps["aliquota"].iloc[0]) if not imps.empty else 0.0
+    pub = core.listar_publicidade(conn)
+    rec_total = float(v.loc[~v["cancelada"], "receita"].sum()) if not v.empty else 0.0
+    tacos_conta = float(pub["valor"].sum()) / rec_total * 100 if rec_total and not pub.empty else 0.0
+
+    if h:
+        st.info(f"Preenchido com as **{h['vendas']} vendas** de {sku} entre {h['desde']:%d/%m} e {h['ate']:%d/%m/%Y}: "
+                f"preço médio **{brl(h['preco_medio'])}**, tarifa média **{pct(h['comissao'])}** do preço "
+                f"(já inclui o custo fixo, quando houve) e frete médio **{brl(h['frete'])}** por unidade.")
+        padrao = {"custo": h["custo"] or 0.0, "comissao": h["comissao"], "fixo": 0.0, "frete": max(h["frete"], 0.0),
+                  "preco": h["preco_medio"]}
+    else:
+        tipo = st.radio("Tipo de anúncio", ["Clássico", "Premium"], horizontal=True, key="calc_tipo",
+                        help="Clássico: 10% a 14% de tarifa, conforme a categoria. Premium: 15% a 19%, com "
+                             "parcelamento sem juros.")
+        padrao = {"custo": 0.0, "comissao": 12.0 if tipo == "Clássico" else 17.0, "fixo": 0.0, "frete": 0.0,
+                  "preco": 0.0}
+    k = f"_{sku or 'novo'}"  # chaves por produto: trocar de produto recarrega os valores dele
+
+    st.markdown("**Custos por unidade**")
+    c = st.columns(4)
+    custo = c[0].number_input("Custo do produto (R$)", min_value=0.0, step=0.5, format="%.2f",
+                              value=float(padrao["custo"]), key="calc_custo" + k)
+    extra = c[1].number_input("Embalagem e outros (R$)", min_value=0.0, step=0.1, format="%.2f", value=0.0,
+                              key="calc_extra" + k, help="Caixa, etiqueta, fita, brinde…")
+    frete = c[2].number_input("Frete pago por você (R$)", min_value=0.0, step=0.5, format="%.2f",
+                              value=float(padrao["frete"]), key="calc_frete" + k,
+                              help="O custo de envio que o Mercado Livre cobra de você por unidade.")
+    fixo = c[3].number_input("Custo fixo do ML (R$)", min_value=0.0, step=0.25, format="%.2f",
+                             value=float(padrao["fixo"]), key="calc_fixo" + k,
+                             help="Custo por unidade em itens abaixo de R$ 79 (varia com peso e preço). "
+                                  "Confira no simulador do Mercado Livre.")
+    st.markdown("**Percentuais sobre o preço**")
+    c = st.columns(4)
+    comissao = c[0].number_input("Tarifa de venda (%)", min_value=0.0, max_value=60.0, step=0.5, format="%.2f",
+                                 value=float(round(padrao["comissao"], 2)), key="calc_com" + k)
+    imposto = c[1].number_input("Imposto (%)", min_value=0.0, max_value=50.0, step=0.5, format="%.2f",
+                                value=aliq_atual, key="calc_imp" + k)
+    publi = c[2].number_input("Publicidade (% da receita)", min_value=0.0, max_value=60.0, step=0.5, format="%.2f",
+                              value=float(round(tacos_conta, 2)), key="calc_pub" + k,
+                              help="TACoS: quanto você gasta em anúncios para cada R$ 100 vendidos.")
+    margem = c[3].number_input("Margem desejada (%)", min_value=0.0, max_value=90.0, step=1.0, format="%.1f",
+                               value=20.0, key="calc_margem" + k)
+    args = dict(extra=extra, comissao=comissao, fixo=fixo, frete=frete, imposto=imposto, publicidade=publi)
+
+    p_min = core.preco_minimo(custo, margem, **args)
+    p_zero = core.preco_minimo(custo, 0.0, **args)
+    if not custo:
+        st.warning("Informe o custo do produto para calcular o preço.")
+        st.stop()
+    if p_min is None:
+        st.error("Com esses percentuais não existe preço que dê essa margem: tarifa + imposto + publicidade + "
+                 "margem chegam a 100% do preço. Diminua a margem desejada.")
+        st.stop()
+    cartoes([
+        (f"Preço mínimo para {pct(margem)} de margem", brl(p_min), f"lucro de {brl(p_min * margem / 100)} por unidade", True),
+        ("Preço de equilíbrio", brl(p_zero), "abaixo disso você perde dinheiro", False),
+        ("Preço médio atual", brl(h["preco_medio"]) if h else "—",
+         (f"margem atual: {pct(core.simular_preco(h['preco_medio'], custo, **args)['margem'])}" if h else "produto novo"),
+         False),
+    ])
+    if (p_min >= 79) != (p_zero >= 79) or (fixo == 0 and p_min < 79 and not h):
+        st.caption("⚠️ Os custos do Mercado Livre mudam na faixa de R$ 79: abaixo dela há custo por unidade, acima o "
+                   "frete grátis passa a ser obrigatório. Confira os dois valores no simulador do Mercado Livre.")
+
+    st.markdown("**Simular um preço**")
+    preco = st.number_input("Se eu vender por (R$)", min_value=0.01, step=1.0, format="%.2f", key="calc_preco" + k,
+                            value=float(round(padrao["preco"] or p_min, 2)))
+    sim = core.simular_preco(preco, custo, **args)
+    tab = pd.DataFrame({"Item": list(sim["linhas"]), "Valor": list(sim["linhas"].values())})
+    tab["% do preço"] = tab["Valor"] / preco * 100
+    tab = pd.concat([tab, pd.DataFrame([{"Item": "Lucro por unidade", "Valor": sim["lucro"],
+                                         "% do preço": sim["margem"]}])], ignore_index=True)
+    tab = tab[(tab["Valor"].round(2) != 0) | tab["Item"].isin(["Preço de venda", "Lucro por unidade"])]
+    st.dataframe(tab, hide_index=True, width="stretch", column_config={
+        "Valor": st.column_config.NumberColumn("Valor (R$)", format="R$ %.2f"),
+        "% do preço": st.column_config.NumberColumn("% do preço", format="%.1f%%")})
+    (st.success if sim["lucro"] > 0 else st.error)(
+        f"Vendendo a **{brl(preco)}** sobra **{brl(sim['lucro'])}** por unidade (margem de **{pct(sim['margem'])}**).")
+
 # ------------------------------------------------------------------ ranking de produtos
 elif pagina == "Ranking de produtos":
     if v.empty:
@@ -450,7 +575,7 @@ elif pagina == "Ranking de produtos":
 
     t = core.totais_conta(v_per, float(pr["publicidade"].sum()))
     periodo_txt = f"{ini:%d/%m/%Y} a {fim:%d/%m/%Y}"
-    hero = {"lucro": (brl(t["lucro_final"]), "Lucro total do período", f"depois de custos, tarifas, frete e publicidade"),
+    hero = {"lucro": (brl(t["lucro_final"]), "Lucro total do período", f"depois de custos, tarifas, frete, imposto e publicidade"),
             "margem": (pct(t["margem"]), "Margem média da conta", "lucro ÷ receita das vendas com custo"),
             "unidades": (num(t["unidades"]), "Unidades vendidas", f"{num(t['vendas'])} vendas efetivas"),
             "receita": (brl(t["receita"]), "Receita total do período", f"preço médio {brl(t['preco_medio'])} por unidade")}[crit]
@@ -583,12 +708,16 @@ else:
         ("Preço médio de venda", brl(t["preco_medio"]), "por unidade", False),
         ("Líquido recebido", brl(t["liquido"]), f"{pct(t['liquido'] / rec * 100 if rec else None)} da receita", False),
         ("Custo dos produtos", brl(t["custo"]), None, False),
+        ("Imposto", brl(-t["imposto"]) if t["imposto"] else brl(0),
+         f"{pct(t['imposto'] / rec * 100 if rec else None)} da receita" if t["imposto"]
+         else "cadastre em Custos → Imposto", False),
         ("Tarifas de venda", brl(t["tarifa_venda"]), None, False),
         ("Frete (líq.)", brl(t["frete"]), None, False),
         ("Publicidade", brl(-t["publicidade"]) if t["publicidade"] else brl(0), f"TACoS {pct(t['tacos'])}"
          if t["publicidade"] else "lance em Custos → Publicidade", False),
         ("Lucro", brl(t["lucro_final"]), f"antes da publicidade: {brl(t['lucro'])}", True),
         ("Margem", pct(t["margem"]), "lucro ÷ receita das vendas com custo", True),
+        ("Lucro por venda", brl(t["lucro_final"] / t["vendas"] if t["vendas"] else None), "média por venda efetiva", False),
     ])
     if t["sem_custo"]:
         st.warning(f"{int(t['sem_custo'])} venda(s) sem custo cadastrado não entram no lucro nem na margem.")
@@ -633,7 +762,7 @@ else:
 
     # ---- tabelas
     PRINCIPAIS = ["periodo", "sku", "produto", "vendas", "unidades", "preco_medio", "receita", "liquido", "custo",
-                  "publicidade", "lucro_final", "margem", "tacos"]
+                  "imposto", "publicidade", "lucro_final", "margem", "tacos"]
     todas = st.toggle("Mostrar todas as colunas (tarifas, frete, ajustes, canceladas…)", value=False)
 
     def tabela(df):
