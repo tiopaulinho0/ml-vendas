@@ -17,13 +17,37 @@ import core
 import ml_api
 
 
+NOMES = ("DATABASE_URL", "ML_APP_ID", "ML_CLIENT_SECRET", "ML_REDIRECT_URI")
+APELIDOS = {"ML_APP_ID": "app_id", "ML_CLIENT_SECRET": "client_secret", "ML_REDIRECT_URI": "redirect_uri"}
+
+
+def valor(nome):
+    """Lê o Secret aceitando também a linha copiada do secrets.toml (ex.: DATABASE_URL = "postgresql://...")."""
+    v = (os.environ.get(nome) or "").strip()
+    for chave in (nome, APELIDOS.get(nome)):
+        if chave and v.lower().startswith(chave.lower()):
+            resto = v[len(chave):].lstrip()
+            if resto.startswith("="):
+                v = resto[1:].strip()
+            break
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1].strip()
+    return v
+
+
 def main():
-    faltam = [n for n in ("DATABASE_URL", "ML_APP_ID", "ML_CLIENT_SECRET", "ML_REDIRECT_URI") if not os.environ.get(n)]
+    vals = {n: valor(n) for n in NOMES}
+    faltam = [n for n, v in vals.items() if not v]
     if faltam:
         sys.exit(f"Faltam os Secrets do GitHub: {', '.join(faltam)}. Veja o LEIA-ME.")
-    cfg = {"app_id": os.environ["ML_APP_ID"].strip(), "client_secret": os.environ["ML_CLIENT_SECRET"].strip(),
-           "redirect_uri": os.environ["ML_REDIRECT_URI"].strip()}
-    conn = core.conectar(url=os.environ["DATABASE_URL"].strip())
+    if not vals["DATABASE_URL"].startswith(("postgresql://", "postgres://")):
+        sys.exit("O Secret DATABASE_URL deve conter só o endereço do banco, começando com postgresql:// "
+                 "(sem o nome DATABASE_URL, sem = e sem aspas).")
+    if not vals["ML_REDIRECT_URI"].startswith("https://"):
+        sys.exit("O Secret ML_REDIRECT_URI deve conter só o endereço do painel, começando com https://.")
+    cfg = {"app_id": vals["ML_APP_ID"], "client_secret": vals["ML_CLIENT_SECRET"],
+           "redirect_uri": vals["ML_REDIRECT_URI"]}
+    conn = core.conectar(url=vals["DATABASE_URL"])
     if not ml_api.tokens(conn):
         sys.exit("O painel não está conectado ao Mercado Livre. Abra o painel, menu 'Mercado Livre', e conecte.")
     dias = int(os.environ.get("DIAS") or 7)
