@@ -7,10 +7,25 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import importlib
+import os
+
 import auth
 import core
 import ml_api
 import ui
+
+# O Streamlit Cloud recarrega o app.py a cada atualização do GitHub, mas pode manter na memória a versão
+# antiga dos outros arquivos. Aqui cada módulo é recarregado quando o arquivo dele mudou no disco
+# (core antes de ml_api, que usa o core).
+for _m in (core, ml_api, ui, auth):
+    try:
+        _t = os.path.getmtime(_m.__file__)
+        if getattr(_m, "_versao_arquivo", None) != _t:
+            importlib.reload(_m)
+            _m._versao_arquivo = _t
+    except Exception:
+        pass
 
 st.set_page_config(page_title="Vendas Mercado Livre", page_icon="📦", layout="wide")
 
