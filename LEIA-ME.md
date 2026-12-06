@@ -24,6 +24,11 @@ ou no seu computador.
    [login]
    usuario = "seu_usuario"
    senha = "uma senha longa"
+
+   [mercadolivre]          # opcional: só para buscar vendas pela API
+   app_id = "número da aplicação no DevCenter"
+   client_secret = "client secret da aplicação"
+   redirect_uri = "https://algum-nome.streamlit.app"   # idêntico ao cadastrado no DevCenter
    ```
 4. Clique em **Deploy**. O endereço do app será `https://algum-nome.streamlit.app`.
 
@@ -47,8 +52,11 @@ Sem `DATABASE_URL`, usa o arquivo `vendas.db` (faça backup dele).
 
 ## Fluxo de uso
 1. **Importar vendas**: envie o Excel do ML (pode reenviar períodos já importados, não duplica).
-2. **Custos**: preencha o custo dos SKUs marcados em vermelho.
-3. **Relatórios**: escolha período e agrupamento (diário, semanal, mensal). Baixe em Excel se quiser.
+2. **Mercado Livre** (opcional): conecte a conta uma vez e use **Buscar vendas** para trazer pedidos novos
+   pela API, sem baixar o Excel. Esses valores são estimativas até o Excel do mês ser importado.
+3. **Custos → Custo dos produtos**: preencha o custo dos SKUs marcados em vermelho.
+4. **Custos → Publicidade**: lance o gasto do mês com Product Ads (conta inteira ou por SKU).
+5. **Relatórios**: escolha período, agrupamento e, se quiser, um ou mais produtos. Baixe em Excel se quiser.
 
 ## Regras de cálculo
 - Líquido = coluna "Total (BRL)" do ML (já com tarifa, frete, bônus e reembolsos).
@@ -56,3 +64,9 @@ Sem `DATABASE_URL`, usa o arquivo `vendas.db` (faça backup dele).
 - Venda cancelada/devolvida: sem custo de mercadoria (volta ao estoque); prejuízo de frete aparece em "Perdas em canceladas".
 - Pedido em pacote: valores do pacote rateados entre os produtos pelo preço.
 - Venda sem custo cadastrado: fica fora do lucro e da margem até você cadastrar.
+- Publicidade: o valor do mês é espalhado igualmente pelos dias. O valor da conta inteira é dividido entre os
+  produtos pela receita de cada um no mês. Lucro = lucro antes da publicidade − publicidade.
+- Preço médio = receita ÷ unidades. TACoS = publicidade ÷ receita.
+- Vendas vindas da API: receita = preço × unidades; tarifa = comissão do ML; frete = custo do envio cobrado
+  do vendedor. Impostos, bônus e reembolsos parciais não vêm pela API. Ao importar o Excel, ele substitui
+  essas vendas pelos valores exatos.
