@@ -68,13 +68,50 @@ h1, h2, h3 {{letter-spacing: -0.01em;}}
 .barra i {{display: block; height: 8px; border-radius: 4px; background: {AZUL};}}
 .legenda-abc {{font-size: 0.82rem; color: {TEXTO2}; margin: 2px 0 10px 0;}}
 .legenda-abc .pos {{margin: 0 3px 0 10px;}}
+/* ---- barra lateral: marca e menu */
+[data-testid="stSidebar"] {{background: #FFFFFF;}}
+.marca {{display: flex; align-items: center; gap: 10px; padding: 4px 4px 14px 4px; margin-bottom: 6px;
+          border-bottom: 1px solid #EEEEEE;}}
+.marca .ico {{width: 38px; height: 38px; border-radius: 10px; background: {AMARELO}; display: flex;
+              align-items: center; justify-content: center; font-size: 1.25rem;}}
+.marca .n {{font-weight: 800; font-size: 1.05rem; color: {TEXTO}; line-height: 1.1;}}
+.marca .d {{font-size: 0.75rem; color: {TEXTO2};}}
+[data-testid="stSidebar"] [role="radiogroup"] {{gap: 2px; width: 100%;}}
+[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"] {{
+    width: 100%; margin: 0; padding: 9px 12px; border-radius: 8px; cursor: pointer;
+    transition: background 0.12s ease;}}
+[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"]:hover {{background: #F5F5F5;}}
+/* esconde só a bolinha (o primeiro bloco que não é o texto) */
+[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"] > div:first-child:not(:has([data-testid="stMarkdownContainer"])) {{
+    display: none;}}
+[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"]:has(input:checked) {{
+    background: #FFF6B8; box-shadow: inset 3px 0 0 {AZUL};}}
+[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"]:has(input:checked) p {{font-weight: 700;}}
+[data-testid="stSidebar"] [role="radiogroup"] label p {{font-size: 0.98rem; color: {TEXTO};}}
+/* ---- topo: contas conectadas */
+.topo {{justify-content: space-between; align-items: center;}}
+.topo .contas {{display: flex; gap: 18px; flex-wrap: wrap; align-items: center;}}
+.topo .conta {{display: flex; align-items: center; gap: 8px;}}
+.topo .nome {{font-size: 1.5rem; font-weight: 800; letter-spacing: -0.01em;}}
+.topo .chip {{font-size: 0.72rem; font-weight: 700; background: {TEXTO}; color: {AMARELO}; border-radius: 999px;
+              padding: 3px 9px; white-space: nowrap;}}
+.topo .chip.off {{background: rgba(0,0,0,0.12); color: {TEXTO};}}
+.topo .pag {{font-size: 0.95rem; font-weight: 600; opacity: 0.8;}}
 </style>
 """, unsafe_allow_html=True)
 
 
-def topo(titulo, sub=""):
-    st.markdown(f'<div class="topo"><span class="t">{titulo}</span><span class="s">{sub}</span></div>',
-                unsafe_allow_html=True)
+def topo(contas, pagina_atual=""):
+    """Faixa amarela do topo com as contas de marketplace conectadas e a página atual.
+    contas = [(marketplace, nome_da_conta)]."""
+    if contas:
+        itens = "".join(f'<span class="conta"><span class="nome">{html.escape(str(n))}</span>'
+                        f'<span class="chip">{html.escape(m)}</span></span>' for m, n in contas)
+    else:
+        itens = ('<span class="conta"><span class="nome">DUO Utilidades</span>'
+                 '<span class="chip off">nenhum marketplace conectado</span></span>')
+    st.markdown(f'<div class="topo"><div class="contas">{itens}</div>'
+                f'<div class="pag">{html.escape(pagina_atual)}</div></div>', unsafe_allow_html=True)
 
 
 def brl(x, casas=2):
@@ -114,7 +151,6 @@ def _banco():
 
 
 conn = core.garantir_tabelas(_banco())  # cria tabelas novas mesmo com a conexão antiga reaproveitada
-st.sidebar.caption("🗄️ Banco: nuvem (Postgres)" if conn.pg else "🗄️ Banco: arquivo local (SQLite)")
 
 
 def _cfg_ml():
@@ -184,9 +220,23 @@ rotulo_custos = f"Custos ⚠️ ({len(sem)} sem custo)" if not sem.empty else "C
 opcoes = ["Relatórios", "Ranking de produtos", "Calculadora de preço", rotulo_custos, "Importar vendas", "Mercado Livre", "Vendas"]
 if st.session_state.get("menu") not in opcoes:  # o rótulo de Custos muda conforme os SKUs sem custo
     st.session_state.pop("menu", None)
-st.sidebar.markdown("### 📦 DUO Utilidades")
-pagina = st.sidebar.radio("Menu", opcoes, key="menu")
-topo("📦 Vendas Mercado Livre", pagina.split(" ⚠️")[0])
+ICONES = {"Relatórios": "📊", "Ranking de produtos": "🏆", "Calculadora de preço": "🧮", "Custos": "💲",
+          "Importar vendas": "📥", "Mercado Livre": "🔗", "Vendas": "🧾"}
+st.sidebar.markdown('<div class="marca"><div class="ico">📦</div><div><div class="n">DUO Utilidades</div>'
+                    '<div class="d">Painel de vendas</div></div></div>', unsafe_allow_html=True)
+pagina = st.sidebar.radio("Menu", opcoes, key="menu", label_visibility="collapsed",
+                          format_func=lambda o: f"{ICONES.get(o.split(' ⚠️')[0], '•')}  {o}")
+st.sidebar.divider()
+st.sidebar.caption("🗄️ Banco: nuvem (Postgres)" if conn.pg else "🗄️ Banco: arquivo local (SQLite)")
+auth.botao_sair(st.sidebar)
+
+contas = []
+# consulta a API no máximo uma vez por sessão (depois o nome fica guardado no banco)
+_ml = ml_api.conta_salva(conn, None if st.session_state.get("ml_conta_tentou") else CFG_ML)
+st.session_state["ml_conta_tentou"] = True
+if _ml and _ml.get("apelido"):
+    contas.append(("Mercado Livre", _ml["apelido"]))
+topo(contas, pagina.split(" ⚠️")[0])
 
 if "aviso" in st.session_state:
     st.success(st.session_state.pop("aviso"))

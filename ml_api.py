@@ -32,6 +32,7 @@ API = "https://api.mercadolibre.com"
 AUTH = "https://auth.mercadolivre.com.br/authorization"
 BRT = timezone(timedelta(hours=-3))  # o Brasil não tem horário de verão desde 2019
 TOKENS = "ml_tokens"
+CONTA = "ml_conta"
 STATE = "ml_oauth_state"
 VALIDADE_STATE = 15 * 60
 
@@ -75,6 +76,10 @@ def concluir_autorizacao(conn, cfg, code, state):
         dados["code_verifier"] = salvo["verifier"]
     tok = _token(cfg, dados)
     _salvar_tokens(conn, tok)
+    try:
+        conta(conn, cfg)  # guarda o apelido para o topo do painel
+    except Exception:
+        pass
     return tok
 
 
@@ -104,6 +109,7 @@ def tokens(conn):
 
 def desconectar(conn):
     core.apagar_config(conn, TOKENS)
+    core.apagar_config(conn, CONTA)
 
 
 def _access_token(conn, cfg):
@@ -154,9 +160,27 @@ class Cliente:
 
 
 def conta(conn, cfg):
-    """Apelido e id da conta conectada."""
+    """Apelido e id da conta conectada (consulta o ML e guarda no banco)."""
     me = Cliente(conn, cfg).get("/users/me")
-    return {"id": me.get("id"), "apelido": me.get("nickname")}
+    c = {"id": me.get("id"), "apelido": me.get("nickname")}
+    core.gravar_config(conn, CONTA, json.dumps(c))
+    return c
+
+
+def conta_salva(conn, cfg=None):
+    """Apelido guardado da conta conectada, sem chamar a API; se ainda não houver e der para
+    consultar, consulta uma vez. None se não estiver conectado."""
+    if not tokens(conn):
+        return None
+    c = core.ler_config(conn, CONTA)
+    if c:
+        return json.loads(c)
+    if cfg:
+        try:
+            return conta(conn, cfg)
+        except Exception:
+            return None
+    return None
 
 
 # --------------------------------------------------------------------------- pedidos

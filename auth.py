@@ -77,6 +77,17 @@ def usuario_atual():
     return st.session_state.get("usuario")
 
 
+def botao_sair(onde):
+    """Desenha o usuário logado e o botão Sair em 'onde' (ex.: st.sidebar)."""
+    if not st.session_state.get("autenticado"):
+        return
+    onde.caption(f"👤 {st.session_state.get('usuario', '')}")
+    if onde.button("Sair", key="sair"):
+        st.session_state["autenticado"] = False
+        st.session_state.pop("usuario", None)
+        st.rerun()
+
+
 def exigir_login():
     """Chame no começo do app.py. Só retorna se o usuário estiver autenticado; senão para a execução."""
     contas = _credenciais()
@@ -89,11 +100,6 @@ def exigir_login():
     if st.session_state.get("autenticado"):
         # se a pessoa foi removida dos Secrets (ou trocou a senha do jeito antigo), derruba a sessão
         if st.session_state.get("usuario") not in contas:
-            st.session_state["autenticado"] = False
-            st.session_state.pop("usuario", None)
-            st.rerun()
-        st.sidebar.caption(f"👤 {st.session_state['usuario']}")
-        if st.sidebar.button("Sair"):
             st.session_state["autenticado"] = False
             st.session_state.pop("usuario", None)
             st.rerun()
