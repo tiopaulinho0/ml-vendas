@@ -76,18 +76,20 @@ h1, h2, h3 {{letter-spacing: -0.01em;}}
               align-items: center; justify-content: center; font-size: 1.25rem;}}
 .marca .n {{font-weight: 800; font-size: 1.05rem; color: {TEXTO}; line-height: 1.1;}}
 .marca .d {{font-size: 0.75rem; color: {TEXTO2};}}
-[data-testid="stSidebar"] [role="radiogroup"] {{gap: 2px; width: 100%;}}
-[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"] {{
-    width: 100%; margin: 0; padding: 9px 12px; border-radius: 8px; cursor: pointer;
-    transition: background 0.12s ease;}}
-[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"]:hover {{background: #F5F5F5;}}
-/* esconde só a bolinha (o primeiro bloco que não é o texto) */
-[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"] > div:first-child:not(:has([data-testid="stMarkdownContainer"])) {{
-    display: none;}}
-[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"]:has(input:checked) {{
-    background: #FFF6B8; box-shadow: inset 3px 0 0 {AZUL};}}
-[data-testid="stSidebar"] [role="radiogroup"] label[data-baseweb="radio"]:has(input:checked) p {{font-weight: 700;}}
-[data-testid="stSidebar"] [role="radiogroup"] label p {{font-size: 0.98rem; color: {TEXTO};}}
+/* menu: botões com a classe st-key-nav_N (fixa, definida pelo key do botão) */
+[class*="st-key-nav_"] {{margin-bottom: -10px;}}
+[class*="st-key-nav_"] button {{width: 100%; justify-content: flex-start; text-align: left; padding: 8px 12px;
+    min-height: 40px; border-radius: 8px; border: none; background: transparent; color: {TEXTO};
+    box-shadow: none; transition: background 0.12s ease;}}
+[class*="st-key-nav_"] button > div, [class*="st-key-nav_"] button p {{justify-content: flex-start; text-align: left;
+    width: 100%; font-size: 0.98rem; color: {TEXTO};}}
+[class*="st-key-nav_"] button:hover {{background: #F5F5F5; color: {TEXTO};}}
+[class*="st-key-nav_"] button:focus:not(:active) {{color: {TEXTO}; border: none;}}
+[class*="st-key-nav_"] button[kind="primary"],
+[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] {{background: #FFF6B8;
+    box-shadow: inset 3px 0 0 {AZUL};}}
+[class*="st-key-nav_"] button[kind="primary"] p,
+[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] p {{font-weight: 700;}}
 /* ---- topo: contas conectadas */
 .topo {{justify-content: space-between; align-items: center;}}
 .topo .contas {{display: flex; gap: 18px; flex-wrap: wrap; align-items: center;}}
@@ -216,16 +218,30 @@ def avisar(msg):
 
 
 # ------------------------------------------------------------------ menu e avisos
-rotulo_custos = f"Custos ⚠️ ({len(sem)} sem custo)" if not sem.empty else "Custos"
-opcoes = ["Relatórios", "Ranking de produtos", "Calculadora de preço", rotulo_custos, "Importar vendas", "Mercado Livre", "Vendas"]
-if st.session_state.get("menu") not in opcoes:  # o rótulo de Custos muda conforme os SKUs sem custo
-    st.session_state.pop("menu", None)
+PAGINAS = ["Relatórios", "Ranking de produtos", "Calculadora de preço", "Custos", "Importar vendas", "Mercado Livre",
+           "Vendas"]
 ICONES = {"Relatórios": "📊", "Ranking de produtos": "🏆", "Calculadora de preço": "🧮", "Custos": "💲",
           "Importar vendas": "📥", "Mercado Livre": "🔗", "Vendas": "🧾"}
+if st.session_state.get("menu") not in PAGINAS:
+    st.session_state["menu"] = "Relatórios"
+
+
+def _ir(p):
+    st.session_state["menu"] = p
+
+
 st.sidebar.markdown('<div class="marca"><div class="ico">📦</div><div><div class="n">DUO Utilidades</div>'
                     '<div class="d">Painel de vendas</div></div></div>', unsafe_allow_html=True)
-pagina = st.sidebar.radio("Menu", opcoes, key="menu", label_visibility="collapsed",
-                          format_func=lambda o: f"{ICONES.get(o.split(' ⚠️')[0], '•')}  {o}")
+pagina = st.session_state["menu"]
+for i, p in enumerate(PAGINAS):
+    rotulo = f"{ICONES[p]}  {p}" + (f"  ⚠️ {len(sem)}" if p == "Custos" and not sem.empty else "")
+    # cada botão recebe a classe CSS "st-key-nav_N", usada no estilo do menu
+    kw = dict(key=f"nav_{i}", on_click=_ir, args=(p,), type="primary" if p == pagina else "tertiary",
+              help=f"{len(sem)} SKU(s) sem custo cadastrado" if p == "Custos" and not sem.empty else None)
+    try:
+        st.sidebar.button(rotulo, width="stretch", **kw)
+    except TypeError:  # Streamlit antigo
+        st.sidebar.button(rotulo, use_container_width=True, **kw)
 st.sidebar.divider()
 st.sidebar.caption("🗄️ Banco: nuvem (Postgres)" if conn.pg else "🗄️ Banco: arquivo local (SQLite)")
 auth.botao_sair(st.sidebar)
@@ -236,7 +252,7 @@ _ml = ml_api.conta_salva(conn, None if st.session_state.get("ml_conta_tentou") e
 st.session_state["ml_conta_tentou"] = True
 if _ml and _ml.get("apelido"):
     contas.append(("Mercado Livre", _ml["apelido"]))
-topo(contas, pagina.split(" ⚠️")[0])
+topo(contas, pagina)
 
 if "aviso" in st.session_state:
     st.success(st.session_state.pop("aviso"))
@@ -269,7 +285,7 @@ if pagina == "Importar vendas":
             avisar(f"Importação concluída: {n} vendas novas e {a} atualizadas.")
 
 # ------------------------------------------------------------------ custos
-elif pagina.startswith("Custos"):
+elif pagina == "Custos":
     if v.empty:
         st.info("Importe suas vendas primeiro.")
         st.stop()
