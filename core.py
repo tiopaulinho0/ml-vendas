@@ -41,7 +41,9 @@ def _schema(pg):
     real, pk = ("DOUBLE PRECISION", "BIGSERIAL PRIMARY KEY") if pg else ("REAL", "INTEGER PRIMARY KEY AUTOINCREMENT")
     return (f"CREATE TABLE IF NOT EXISTS vendas(id {pk}, {_COLS_VENDAS.format(R=real)});\n"
             f"CREATE TABLE IF NOT EXISTS custos(id {pk}, {_COLS_CUSTOS.format(R=real)});\n"
-            "CREATE TABLE IF NOT EXISTS config(chave TEXT PRIMARY KEY, valor TEXT);")
+            "CREATE TABLE IF NOT EXISTS config(chave TEXT PRIMARY KEY, valor TEXT);\n"
+            f"CREATE TABLE IF NOT EXISTS publicidade(id {pk}, mes TEXT NOT NULL, "  # mes = AAAA-MM
+            f"sku TEXT NOT NULL DEFAULT '', valor {real} NOT NULL, criado_em TEXT NOT NULL, UNIQUE(mes, sku));")
 
 
 class Banco:
@@ -384,11 +386,85 @@ def nomes_produtos(v):
     return v.sort_values("data_dt").groupby("sku")["titulo"].last().str.slice(0, 60).to_dict() if not v.empty else {}
 
 
+# --------------------------------------------------------------------------- publicidade
+SEM_VENDAS = "(sem vendas no período)"
+
+
+def salvar_publicidade(conn, mes, valor, sku=""):
+    """Gasto com publicidade de um mês (AAAA-MM). sku vazio = conta inteira (rateado pela receita)."""
+    conn.execute(
+        "INSERT INTO publicidade(mes, sku, valor, criado_em) VALUES(?,?,?,?) "
+        "ON CONFLICT(mes, sku) DO UPDATE SET valor=excluded.valor, criado_em=excluded.criado_em",
+        (str(mes)[:7], sku or "", float(valor), datetime.now().isoformat(timespec="seconds")))
+    conn.commit()
+
+
+def apagar_publicidade(conn, pub_id):
+    conn.execute("DELETE FROM publicidade WHERE id=?", (int(pub_id),))
+    conn.commit()
+
+
+def listar_publicidade(conn):
+    return conn.df("SELECT id, mes, sku, valor FROM publicidade ORDER BY mes DESC, sku")
+
+
+def publicidade_rateada(pub, v_todos, inicio, fim, freq):
+    """Distribui a publicidade por período e por SKU dentro de [inicio, fim].
+
+    O valor de cada mês é espalhado igualmente pelos dias do mês (assim relatórios diários,
+    semanais e períodos quebrados recebem a parte certa). O gasto da conta inteira é dividido
+    entre os SKUs pela receita de cada um no período; se no período não houve venda, fica em
+    SEM_VENDAS. Devolve colunas _p, sku, publicidade.
+    """
+    vazio = pd.DataFrame(columns=["_p", "sku", "publicidade"])
+    if pub is None or pub.empty:
+        return vazio
+    inicio, fim = pd.Timestamp(inicio).normalize(), pd.Timestamp(fim).normalize()
+    dias = []
+    for r in pub.itertuples():
+        m0 = pd.Timestamp(f"{r.mes}-01")
+        m1 = m0 + pd.offsets.MonthEnd(0)
+        a, b = max(m0, inicio), min(m1, fim)
+        if a > b:
+            continue
+        por_dia = float(r.valor) / m0.days_in_month
+        for d in pd.date_range(a, b, freq="D"):
+            dias.append((d, r.sku or "", por_dia))
+    if not dias:
+        return vazio
+    dd = pd.DataFrame(dias, columns=["dia", "sku", "valor"])
+    dd["mes"] = dd["dia"].dt.strftime("%Y-%m")
+    conta = dd[dd["sku"] == ""].drop(columns="sku")
+    dd = dd[dd["sku"] != ""]
+    if not conta.empty:
+        # a fatia de cada produto é a parte dele na receita DO MÊS (dentro do período escolhido), então
+        # o total de um produto é o mesmo em qualquer agrupamento (diário, semanal, mensal)
+        ef = v_todos[~v_todos["cancelada"]] if not v_todos.empty else v_todos
+        if ef.empty:
+            rec = pd.DataFrame(columns=["mes", "sku", "fatia"])
+        else:
+            rec = ef.assign(mes=ef["data_dt"].dt.strftime("%Y-%m")).groupby(["mes", "sku"], as_index=False)["receita"].sum()
+            rec = rec[rec["receita"] > 0]
+            rec["fatia"] = rec["receita"] / rec.groupby("mes")["receita"].transform("sum")
+            rec = rec[["mes", "sku", "fatia"]]
+        m = conta.merge(rec, on="mes", how="left")
+        m["sku"] = m["sku"].fillna(SEM_VENDAS)
+        m["valor"] = m["valor"] * m["fatia"].fillna(1.0)
+        dd = pd.concat([dd, m[["dia", "sku", "valor", "mes"]]], ignore_index=True)
+    if dd.empty:
+        return vazio
+    dd["_p"] = _periodo(dd["dia"], freq)
+    return dd.groupby(["_p", "sku"], as_index=False)["valor"].sum().rename(columns={"valor": "publicidade"})
+
+
 # --------------------------------------------------------------------------- relatórios
+_TOTAL = pd.Timestamp("2000-01-01")  # chave única do período quando freq == "Total"
+
+
 def _periodo(dt, freq):
-    d = dt.dt.normalize()
+    d = pd.to_datetime(dt).dt.normalize()
     if freq == "Total":
-        return pd.Series(d.min(), index=d.index)
+        return pd.Series(_TOTAL, index=d.index)
     if freq == "Semanal":  # semana começa na segunda
         return d - pd.to_timedelta(d.dt.weekday, unit="D")
     if freq == "Mensal":
@@ -406,68 +482,96 @@ def _rotulo(p, freq):
     return p.strftime("%d/%m/%Y")
 
 
-COLS_REL = ["vendas", "unidades", "receita", "tarifa_venda", "frete", "ajustes", "liquido", "custo",
-            "perdas_canceladas", "lucro", "margem", "canceladas", "sem_custo"]
+COLS_REL = ["vendas", "unidades", "preco_medio", "receita", "tarifa_venda", "frete", "ajustes", "liquido", "custo",
+            "perdas_canceladas", "lucro", "publicidade", "lucro_final", "margem", "tacos", "canceladas", "sem_custo"]
+_SOMAVEIS = [c for c in COLS_REL if c not in ("preco_medio", "margem", "tacos")]
 
 
-def relatorio(v, freq="Mensal", por_produto=False):
+def relatorio(v, freq="Mensal", por_produto=False, pub=None):
     """Uma linha por período (e por SKU, se pedido). Ordem: período mais recente primeiro.
 
     receita..liquido = só vendas efetivas (liquido = o que o ML repassa);
     lucro = liquido - custo + perdas_canceladas, somente das vendas com custo cadastrado;
-    margem = lucro / receita das vendas com custo cadastrado.
+    publicidade = saída de publicidade_rateada() (já filtrada pelos SKUs mostrados);
+    lucro_final = lucro - publicidade; margem = lucro_final / receita das vendas com custo;
+    preco_medio = receita / unidades; tacos = publicidade / receita.
     """
-    if v.empty:
-        return pd.DataFrame()
-    d = v.copy()
-    d["_p"] = _periodo(d["data_dt"], freq)
-    ef = ~d["cancelada"]
-    ok = ef & ~d["sem_custo"]
-    d["vendas"] = ef.astype(int)
-    d["u"] = np.where(ef, d["unidades"], 0)
-    for c in ("receita", "tarifa_venda", "ajustes"):
-        d[f"_{c}"] = np.where(ef, d[c], 0.0)
-    d["_frete"] = np.where(ef, d["frete_recebido"] + d["tarifa_envio"], 0.0)
-    d["_liq"] = np.where(ef, d["total"], 0.0)
-    d["_custo"] = np.where(ef, d["custo_total"].fillna(0), 0.0)
-    d["_perdas"] = np.where(d["cancelada"], d["total"], 0.0)
-    d["_lucro"] = np.where(ok, d["total"] - d["custo_total"], 0.0) + np.where(d["cancelada"], d["total"], 0.0)
-    d["_rec_ok"] = np.where(ok, d["receita"], 0.0)
-    d["canceladas"] = d["cancelada"].astype(int)
-    d["sem_custo"] = d["sem_custo"].astype(int)
     chaves = ["_p"] + (["sku"] if por_produto else [])
-    g = d.groupby(chaves).agg(
-        vendas=("vendas", "sum"), unidades=("u", "sum"), receita=("_receita", "sum"),
-        tarifa_venda=("_tarifa_venda", "sum"), frete=("_frete", "sum"), ajustes=("_ajustes", "sum"),
-        liquido=("_liq", "sum"), custo=("_custo", "sum"), perdas_canceladas=("_perdas", "sum"),
-        lucro=("_lucro", "sum"), _rec_ok=("_rec_ok", "sum"), canceladas=("canceladas", "sum"),
-        sem_custo=("sem_custo", "sum")).reset_index()
-    g["margem"] = np.where(g["_rec_ok"] > 0, g["lucro"] / g["_rec_ok"] * 100, np.nan)
+    if v.empty and (pub is None or pub.empty):
+        return pd.DataFrame()
+    if v.empty:
+        g = pd.DataFrame(columns=chaves)
+    else:
+        d = v.copy()
+        d["_p"] = _periodo(d["data_dt"], freq)
+        ef = ~d["cancelada"]
+        ok = ef & ~d["sem_custo"]
+        d["vendas"] = ef.astype(int)
+        d["u"] = np.where(ef, d["unidades"], 0)
+        for c in ("receita", "tarifa_venda", "ajustes"):
+            d[f"_{c}"] = np.where(ef, d[c], 0.0)
+        d["_frete"] = np.where(ef, d["frete_recebido"] + d["tarifa_envio"], 0.0)
+        d["_liq"] = np.where(ef, d["total"], 0.0)
+        d["_custo"] = np.where(ef, d["custo_total"].fillna(0), 0.0)
+        d["_perdas"] = np.where(d["cancelada"], d["total"], 0.0)
+        d["_lucro"] = np.where(ok, d["total"] - d["custo_total"], 0.0) + np.where(d["cancelada"], d["total"], 0.0)
+        d["_rec_ok"] = np.where(ok, d["receita"], 0.0)
+        d["canceladas"] = d["cancelada"].astype(int)
+        d["sem_custo"] = d["sem_custo"].astype(int)
+        g = d.groupby(chaves).agg(
+            vendas=("vendas", "sum"), unidades=("u", "sum"), receita=("_receita", "sum"),
+            tarifa_venda=("_tarifa_venda", "sum"), frete=("_frete", "sum"), ajustes=("_ajustes", "sum"),
+            liquido=("_liq", "sum"), custo=("_custo", "sum"), perdas_canceladas=("_perdas", "sum"),
+            lucro=("_lucro", "sum"), _rec_ok=("_rec_ok", "sum"), canceladas=("canceladas", "sum"),
+            sem_custo=("sem_custo", "sum")).reset_index()
+    if pub is not None and not pub.empty:
+        p = pub.groupby(chaves, as_index=False)["publicidade"].sum()
+        g = g.merge(p, on=chaves, how="outer")
+    for c in _SOMAVEIS + ["_rec_ok"]:
+        if c not in g.columns:
+            g[c] = 0.0
+        g[c] = pd.to_numeric(g[c], errors="coerce").fillna(0.0)
+    for c in ("vendas", "unidades", "canceladas", "sem_custo"):
+        g[c] = g[c].astype(int)
+    g["lucro_final"] = g["lucro"] - g["publicidade"]
+    g["preco_medio"] = np.where(g["unidades"] > 0, g["receita"] / g["unidades"].where(g["unidades"] > 0, 1), np.nan)
+    g["margem"] = np.where(g["_rec_ok"] > 0, g["lucro_final"] / g["_rec_ok"].where(g["_rec_ok"] > 0, 1) * 100, np.nan)
+    g["tacos"] = np.where(g["receita"] > 0, g["publicidade"] / g["receita"].where(g["receita"] > 0, 1) * 100, np.nan)
     g = g.sort_values(chaves, ascending=[False] + [True] * por_produto).drop(columns="_rec_ok")
     g.insert(0, "periodo", g["_p"].map(lambda p: _rotulo(p, freq)))
     g = g.drop(columns="_p")
-    return g.round(2)
+    return g[["periodo"] + (["sku"] if por_produto else []) + COLS_REL].round(2).reset_index(drop=True)
 
 
 def linha_total(rel, por_produto=False):
-    """Linha 'TOTAL' somando o relatório (margem recalculada pela receita com custo)."""
+    """Linha 'TOTAL' somando o relatório (preço médio e TACoS recalculados; a margem quem
+    chama calcula, porque depende da receita das vendas com custo)."""
     if rel.empty:
         return rel
-    s = rel[[c for c in COLS_REL if c != "margem"]].sum()
+    s = rel[[c for c in _SOMAVEIS if c in rel.columns]].sum()
     out = {"periodo": "TOTAL", **s.to_dict()}
+    if "publicidade" not in out:
+        out["publicidade"] = 0.0
+    if "lucro_final" not in out:
+        out["lucro_final"] = out["lucro"] - out["publicidade"]
+    out["preco_medio"] = out["receita"] / out["unidades"] if out.get("unidades") else float("nan")
+    out["tacos"] = out["publicidade"] / out["receita"] * 100 if out.get("receita") else float("nan")
     if por_produto:
         out["sku"] = ""
     return out
 
 
-def totais_conta(v):
-    """Totais gerais para os cartões do topo."""
-    r = relatorio(v, "Mensal", False)
+def totais_conta(v, publicidade=0.0):
+    """Totais para os cartões do topo. 'publicidade' = gasto já rateado para o que está sendo mostrado."""
+    r = relatorio(v, "Total", False)
     if r.empty:
         return {}
     t = linha_total(r)
+    t["publicidade"] = float(publicidade)
+    t["lucro_final"] = t["lucro"] - t["publicidade"]
     rec_ok = float(v.loc[~v["cancelada"] & ~v["sem_custo"], "receita"].sum())
-    t["margem"] = t["lucro"] / rec_ok * 100 if rec_ok else float("nan")
+    t["margem"] = t["lucro_final"] / rec_ok * 100 if rec_ok else float("nan")
+    t["tacos"] = t["publicidade"] / t["receita"] * 100 if t["receita"] else float("nan")
     return t
 
 
