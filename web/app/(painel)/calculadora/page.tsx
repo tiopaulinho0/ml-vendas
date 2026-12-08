@@ -105,6 +105,12 @@ export default function Calculadora() {
             {campo("publicidade", "Publicidade", "0.1")}
             {campo("margem", "Margem desejada", "1")}
           </div>
+          {base?.historico ? (
+            <div className="alerta medio" style={{ fontSize: 12 }}>
+              <div>A <b>tarifa de venda</b> foi preenchida com a média real deste produto e <b>já inclui o custo fixo do Mercado Livre</b>
+                (cobrado em itens abaixo de R$ 79). Deixe o campo &quot;Custo fixo do ML&quot; em zero para não contar duas vezes.</div>
+            </div>
+          ) : null}
           <div style={{ fontSize: 12, color: "var(--texto-3)" }}>
             Abaixo de R$ 79 o Mercado Livre cobra um custo por unidade, que varia com peso e preço; acima disso o frete grátis é obrigatório.
             Confira os dois valores no simulador do Mercado Livre.
