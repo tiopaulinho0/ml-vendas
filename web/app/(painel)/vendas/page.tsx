@@ -101,12 +101,12 @@ export default function VendasPagina() {
             <div className="mini"><div className="rot">Unidades efetivas</div><div className="val">{num(s.unidades)}</div></div>
             <div className="mini"><div className="rot">Receita efetiva</div><div className="val">{brl(s.receita)}</div></div>
             <div className="mini"><div className="rot">Líquido do ML</div><div className="val">{brl(s.liquido)}</div></div>
-            <div className="mini"><div className="rot">Lucro (com custo)</div><div className={`val ${(s.lucro ?? 0) < 0 ? "neg" : ""}`}>{brl(s.lucro)}</div></div>
+            <div className="mini"><div className="rot">Lucro antes dos anúncios</div><div className={`val ${(s.lucro ?? 0) < 0 ? "neg" : ""}`}>{brl(s.lucro)}</div></div>
           </div>
           {s.api ? (
             <div className="texto-ajuda" style={{ fontSize: 12 }}>
-              {num(s.api)} linha{s.api === 1 ? "" : "s"} veio da busca automática (marcada{s.api === 1 ? "" : "s"} como <span className="chip api">API</span>):
-              os valores são estimativas até você importar o relatório Excel do mês, que os substitui.
+              {num(s.api)} linha{s.api === 1 ? " veio" : "s vieram"} da busca automática (marcada{s.api === 1 ? "" : "s"} como <span className="chip api">API</span>):
+              os valores são estimativas até você importar o relatório Excel do mês, que os substitui. A publicidade entra no lucro da Visão geral.
             </div>
           ) : null}
 
