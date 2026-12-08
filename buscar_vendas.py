@@ -1,7 +1,7 @@
 """Busca automática das vendas do Mercado Livre (roda todo dia pelo GitHub Actions).
 
 Usa o mesmo banco e a mesma conexão com o Mercado Livre do painel. Antes de funcionar, conecte
-o painel ao Mercado Livre pelo menu "Mercado Livre" uma vez.
+o painel ao Mercado Livre uma vez (tela Integrações). Busca todas as contas conectadas.
 
 Variáveis necessárias (Secrets do repositório no GitHub):
     DATABASE_URL, ML_APP_ID, ML_CLIENT_SECRET, ML_REDIRECT_URI
@@ -47,20 +47,29 @@ def main():
         sys.exit("O Secret ML_REDIRECT_URI deve conter só o endereço do painel, começando com https://.")
     cfg = {"app_id": vals["ML_APP_ID"], "client_secret": vals["ML_CLIENT_SECRET"],
            "redirect_uri": vals["ML_REDIRECT_URI"]}
-    conn = core.conectar(url=vals["DATABASE_URL"])
-    if not ml_api.tokens(conn):
-        sys.exit("O painel não está conectado ao Mercado Livre. Abra o painel, menu 'Mercado Livre', e conecte.")
+    base = core.conectar(url=vals["DATABASE_URL"])  # cria/atualiza as tabelas (separação por conta)
+    # cada conta conectada ao Mercado Livre tem os próprios tokens; busca uma por uma
+    contas = sorted(int(c) for c in base.df("SELECT conta_id FROM config WHERE chave = ?", (ml_api.TOKENS,))["conta_id"])
+    if not contas:
+        sys.exit("Nenhuma conta conectada ao Mercado Livre. Abra o painel, tela Integrações, e conecte.")
     dias = int(os.environ.get("DIAS") or 7)
     fim = datetime.now(ml_api.BRT).date()
     ini = fim - timedelta(days=dias)
-    print(f"Buscando pedidos de {ini:%d/%m/%Y} a {fim:%d/%m/%Y}...")
-    try:
-        r = ml_api.sincronizar(conn, cfg, ini, fim, progresso=print, rotulo="(automática)")
-    except ml_api.ErroML as e:
-        sys.exit(f"A busca falhou: {e}")
-    print(f"Pronto: {r['pedidos']} pedidos encontrados, {r['novas']} venda(s) nova(s), "
-          f"{r['canceladas']} marcada(s) como cancelada(s).")
-
+    falhas = 0
+    for conta in contas:
+        conn = core.Banco(url=vals["DATABASE_URL"], conta=conta)
+        conn.versao_tabelas = core.VERSAO_TABELAS
+        print(f"Conta {conta}: buscando pedidos de {ini:%d/%m/%Y} a {fim:%d/%m/%Y}...")
+        try:
+            r = ml_api.sincronizar(conn, cfg, ini, fim, progresso=print, rotulo="(automática)")
+        except ml_api.ErroML as e:
+            print(f"Conta {conta}: a busca falhou: {e}")
+            falhas += 1
+            continue
+        print(f"Conta {conta}: {r['pedidos']} pedidos encontrados, {r['novas']} venda(s) nova(s), "
+              f"{r['canceladas']} marcada(s) como cancelada(s).")
+    if falhas:
+        sys.exit(f"A busca falhou em {falhas} de {len(contas)} conta(s).")
 
 if __name__ == "__main__":
     main()

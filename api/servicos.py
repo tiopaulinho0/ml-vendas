@@ -314,13 +314,13 @@ def custo_sku(conn, sku, conta=1):
 
 
 def skus_conhecidos(conn):
-    return set(conn.df("SELECT DISTINCT sku FROM vendas")["sku"])
+    return set(conn.df("SELECT DISTINCT sku FROM vendas WHERE conta_id=?", (conn.conta,))["sku"])
 
 
 # ------------------------------------------------------------------ imposto e publicidade
 def impostos(conn, conta=1):
     i = core.listar_impostos(conn)
-    p = conn.df("SELECT MIN(data) AS a FROM vendas")
+    p = conn.df("SELECT MIN(data) AS a FROM vendas WHERE conta_id=?", (conn.conta,))
     primeira = p["a"].iloc[0] if not p.empty else None
     return limpo({"itens": [{"id": int(r.id), "vigencia_inicio": r.vigencia_inicio, "aliquota": r.aliquota}
                             for r in i.itertuples()],
@@ -398,7 +398,7 @@ def vendas(conn, inicio, fim, filtro="todas", skus=None, busca=None, conta=1):
 
 def previa_importacao(conn, df):
     """O que a planilha vai fazer no banco, sem gravar nada."""
-    ex = conn.df("SELECT venda, sku FROM vendas")
+    ex = conn.df("SELECT venda, sku FROM vendas WHERE conta_id=?", (conn.conta,))
     existentes = set(zip(ex["venda"].astype(str), ex["sku"]))
     pares = list(zip(df["venda"].astype(str), df["sku"]))
     atualizadas = sum(p in existentes for p in pares)

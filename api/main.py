@@ -15,8 +15,8 @@ Variáveis de ambiente:
                        da tela no site, ex.: https://painel.vercel.app/integracoes, e precisa estar
                        cadastrado nas URLs de redirecionamento da aplicação no DevCenter.
 
-Pronto para várias contas: o login devolve um token com a conta da pessoa (hoje sempre 1) e todas
-as rotas recebem essa conta. Quando o banco tiver conta_id, o filtro entra em servicos.py.
+Separado por conta: o login devolve um token com a conta da pessoa (hoje todos os usuários de
+APP_USUARIOS são da conta 1) e a conexão com o banco de cada requisição fica presa a essa conta.
 """
 import base64
 import hashlib
@@ -62,19 +62,6 @@ def _url():
 @app.on_event("startup")
 def _preparar_banco():
     core.conectar(url=_url(), path=os.environ.get("SQLITE_PATH"))  # cria/atualiza as tabelas uma vez
-
-
-def banco():
-    """Uma conexão por requisição (o Neon aceita bem; evita dividir conexão entre threads)."""
-    conn = core.Banco(url=_url(), path=os.environ.get("SQLITE_PATH"))
-    conn.versao_tabelas = core.VERSAO_TABELAS
-    try:
-        yield conn
-    finally:
-        try:
-            conn.con.close()
-        except Exception:
-            pass
 
 
 # ------------------------------------------------------------------ login
@@ -151,13 +138,27 @@ def usuario(authorization: Optional[str] = Header(None)):
     return {"usuario": dados["u"], "conta": dados["c"]}
 
 
+def banco(u=Depends(usuario)):
+    """Uma conexão por requisição (o Neon aceita bem; evita dividir conexão entre threads), presa à
+    conta de quem fez login: todas as leituras e gravações ficam dentro dela."""
+    conn = core.Banco(url=_url(), path=os.environ.get("SQLITE_PATH"), conta=u["conta"])
+    conn.versao_tabelas = core.VERSAO_TABELAS
+    try:
+        yield conn
+    finally:
+        try:
+            conn.con.close()
+        except Exception:
+            pass
+
+
 # ------------------------------------------------------------------ período
 def _intervalo(conn, inicio, fim, atalho):
     if inicio and fim:
         return inicio, fim
     v = None
     if atalho == "tudo":
-        d = conn.df("SELECT MIN(data) AS a FROM vendas")
+        d = conn.df("SELECT MIN(data) AS a FROM vendas WHERE conta_id=?", (conn.conta,))
         a = d["a"].iloc[0] if not d.empty else None
         if a:
             import pandas as pd

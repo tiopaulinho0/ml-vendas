@@ -14,6 +14,7 @@ MESES = {"janeiro": 1, "fevereiro": 2, "março": 3, "abril": 4, "maio": 5, "junh
          "agosto": 8, "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12}
 
 _COLS_VENDAS = """
+    conta_id {C},
     venda TEXT NOT NULL,            -- nº da venda (pedido)
     pacote TEXT,                    -- nº do pacote, quando o pedido veio agrupado
     data TEXT NOT NULL,             -- ISO: 2026-10-05T12:12:00
@@ -26,26 +27,93 @@ _COLS_VENDAS = """
     total {R},                      -- valor líquido que o ML informa (já com tudo)
     cancelada INTEGER NOT NULL DEFAULT 0,
     origem TEXT DEFAULT 'excel',    -- 'excel' (relatório do ML, valores exatos) ou 'api' (estimativa)
-    UNIQUE(venda, sku)
+    CONSTRAINT vendas_conta_venda_sku_key UNIQUE(conta_id, venda, sku)
 """
 _COLS_CUSTOS = """
+    conta_id {C},
     sku TEXT NOT NULL,
     custo {R} NOT NULL,             -- custo unitário
     vigencia_inicio TEXT NOT NULL,  -- vale a partir deste dia (AAAA-MM-DD)
     criado_em TEXT NOT NULL,
-    UNIQUE(sku, vigencia_inicio)
+    CONSTRAINT custos_conta_sku_vigencia_key UNIQUE(conta_id, sku, vigencia_inicio)
 """
 
 
 def _schema(pg):
+    """Tabelas já separadas por conta (conta_id). Cada empresa que usa o painel é uma conta;
+    a DUO Utilidades é a conta 1."""
     real, pk = ("DOUBLE PRECISION", "BIGSERIAL PRIMARY KEY") if pg else ("REAL", "INTEGER PRIMARY KEY AUTOINCREMENT")
-    return (f"CREATE TABLE IF NOT EXISTS vendas(id {pk}, {_COLS_VENDAS.format(R=real)});\n"
-            f"CREATE TABLE IF NOT EXISTS custos(id {pk}, {_COLS_CUSTOS.format(R=real)});\n"
-            "CREATE TABLE IF NOT EXISTS config(chave TEXT PRIMARY KEY, valor TEXT);\n"
-            f"CREATE TABLE IF NOT EXISTS publicidade(id {pk}, mes TEXT NOT NULL, "  # mes = AAAA-MM
-            f"sku TEXT NOT NULL DEFAULT '', valor {real} NOT NULL, criado_em TEXT NOT NULL, UNIQUE(mes, sku));\n"
-            f"CREATE TABLE IF NOT EXISTS impostos(id {pk}, vigencia_inicio TEXT NOT NULL UNIQUE, "  # AAAA-MM-DD
-            f"aliquota {real} NOT NULL, criado_em TEXT NOT NULL);")
+    c = "BIGINT NOT NULL DEFAULT 1 REFERENCES contas(id)" if pg else "INTEGER NOT NULL DEFAULT 1 REFERENCES contas(id)"
+    agora = "TIMESTAMPTZ NOT NULL DEFAULT now()" if pg else "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
+    return (f"CREATE TABLE IF NOT EXISTS contas(id {pk}, nome TEXT NOT NULL, criado_em {agora});\n"
+            f"CREATE TABLE IF NOT EXISTS usuarios(id {pk}, conta_id {c}, email TEXT NOT NULL UNIQUE, nome TEXT, "
+            f"senha_hash TEXT NOT NULL, papel TEXT NOT NULL DEFAULT 'dono', criado_em {agora});\n"
+            f"CREATE TABLE IF NOT EXISTS vendas(id {pk}, {_COLS_VENDAS.format(R=real, C=c)});\n"
+            f"CREATE TABLE IF NOT EXISTS custos(id {pk}, {_COLS_CUSTOS.format(R=real, C=c)});\n"
+            f"CREATE TABLE IF NOT EXISTS config(conta_id {c}, chave TEXT NOT NULL, valor TEXT, "
+            "CONSTRAINT config_pkey PRIMARY KEY(conta_id, chave));\n"
+            f"CREATE TABLE IF NOT EXISTS publicidade(id {pk}, conta_id {c}, mes TEXT NOT NULL, "  # mes = AAAA-MM
+            f"sku TEXT NOT NULL DEFAULT '', valor {real} NOT NULL, criado_em TEXT NOT NULL, "
+            "CONSTRAINT publicidade_conta_mes_sku_key UNIQUE(conta_id, mes, sku));\n"
+            f"CREATE TABLE IF NOT EXISTS impostos(id {pk}, conta_id {c}, vigencia_inicio TEXT NOT NULL, "  # AAAA-MM-DD
+            f"aliquota {real} NOT NULL, criado_em TEXT NOT NULL, "
+            "CONSTRAINT impostos_conta_vigencia_key UNIQUE(conta_id, vigencia_inicio));")
+
+
+TABELAS_DA_CONTA = ("vendas", "custos", "publicidade", "impostos", "config")
+
+# Bancos criados antes da separação por conta: acrescenta conta_id (tudo vai para a conta 1) e refaz as
+# chaves únicas. Antes, copia cada tabela para backup_antes_contas_<tabela>. Pode rodar de novo sem estragar.
+_MIGRACAO_PG = """
+INSERT INTO contas (id, nome) VALUES (1, 'DUO Utilidades') ON CONFLICT (id) DO NOTHING;
+SELECT setval(pg_get_serial_sequence('contas', 'id'), GREATEST((SELECT MAX(id) FROM contas), 1));
+ALTER TABLE vendas      ADD COLUMN IF NOT EXISTS conta_id BIGINT NOT NULL DEFAULT 1 REFERENCES contas(id);
+ALTER TABLE custos      ADD COLUMN IF NOT EXISTS conta_id BIGINT NOT NULL DEFAULT 1 REFERENCES contas(id);
+ALTER TABLE publicidade ADD COLUMN IF NOT EXISTS conta_id BIGINT NOT NULL DEFAULT 1 REFERENCES contas(id);
+ALTER TABLE impostos    ADD COLUMN IF NOT EXISTS conta_id BIGINT NOT NULL DEFAULT 1 REFERENCES contas(id);
+ALTER TABLE config      ADD COLUMN IF NOT EXISTS conta_id BIGINT NOT NULL DEFAULT 1 REFERENCES contas(id);
+DO $$
+DECLARE r RECORD;
+BEGIN
+    -- chaves únicas antigas (sem conta_id), qualquer que seja o nome delas
+    FOR r IN SELECT c.conname, t.relname FROM pg_constraint c
+             JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+             WHERE n.nspname = current_schema() AND c.contype = 'u'
+               AND t.relname IN ('vendas', 'custos', 'publicidade', 'impostos', 'config')
+               AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = t.oid AND a.attname = 'conta_id'
+                               AND a.attnum = ANY (c.conkey))
+    LOOP
+        EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', r.relname, r.conname);
+    END LOOP;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendas_conta_venda_sku_key') THEN
+        ALTER TABLE vendas ADD CONSTRAINT vendas_conta_venda_sku_key UNIQUE (conta_id, venda, sku);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'custos_conta_sku_vigencia_key') THEN
+        ALTER TABLE custos ADD CONSTRAINT custos_conta_sku_vigencia_key UNIQUE (conta_id, sku, vigencia_inicio);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'publicidade_conta_mes_sku_key') THEN
+        ALTER TABLE publicidade ADD CONSTRAINT publicidade_conta_mes_sku_key UNIQUE (conta_id, mes, sku);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'impostos_conta_vigencia_key') THEN
+        ALTER TABLE impostos ADD CONSTRAINT impostos_conta_vigencia_key UNIQUE (conta_id, vigencia_inicio);
+    END IF;
+    -- config: a chave primária passa a ser (conta, chave)
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+                   JOIN pg_namespace n ON n.oid = t.relnamespace
+                   WHERE n.nspname = current_schema() AND t.relname = 'config' AND c.contype = 'p'
+                     AND array_length(c.conkey, 1) = 2) THEN
+        FOR r IN SELECT c.conname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = t.relnamespace
+                 WHERE n.nspname = current_schema() AND t.relname = 'config' AND c.contype = 'p'
+        LOOP
+            EXECUTE format('ALTER TABLE config DROP CONSTRAINT %I', r.conname);
+        END LOOP;
+        ALTER TABLE config ADD CONSTRAINT config_pkey PRIMARY KEY (conta_id, chave);
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS vendas_conta_data_idx ON vendas (conta_id, data);
+CREATE INDEX IF NOT EXISTS custos_conta_sku_idx ON custos (conta_id, sku);
+"""
 
 
 class Banco:
@@ -55,9 +123,10 @@ class Banco:
     (o banco gratuito "dorme" quando fica parado), reconecta sozinho uma vez.
     """
 
-    def __init__(self, url=None, path=None):
+    def __init__(self, url=None, path=None, conta=1):
         self.url, self.path = url, path or DB_PATH
         self.pg = bool(url)
+        self.conta = int(conta)  # todas as leituras e gravações ficam dentro desta conta
         self._abrir()
 
     def _abrir(self):
@@ -121,20 +190,69 @@ class Banco:
             self.con.commit()  # encerra a transação de leitura
         return out
 
+    def _uma(self, sql, params):
+        """Consulta que devolve se achou alguma linha, sem encerrar a transação (no Postgres, encerrar
+        soltaria a trava da migração)."""
+        if self.pg:
+            cur = self.con.cursor()
+            cur.execute(self._sql(sql), params)
+            return cur.fetchone() is not None
+        return self.con.execute(sql, params).fetchone() is not None
+
+    def _tem_tabela(self, tabela):
+        if self.pg:
+            return self._uma("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() "
+                             "AND table_name = ?", (tabela,))
+        return self._uma("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tabela,))
+
+    def _tem_coluna(self, tabela, coluna):
+        if self.pg:
+            return self._uma("SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+                             "AND table_name = ? AND column_name = ?", (tabela, coluna))
+        return coluna in [r[1] for r in self.con.execute(f"PRAGMA table_info({tabela})")]
+
+    def _antigas(self):
+        """Tabelas que existem mas ainda não têm conta_id (banco anterior à separação por conta)."""
+        return [t for t in TABELAS_DA_CONTA if self._tem_tabela(t) and not self._tem_coluna(t, "conta_id")]
+
     def criar_tabelas(self):
         if self.pg:
-            self.execute(_schema(True))
-            # bancos criados antes da integração com a API não têm a coluna 'origem'
-            self.execute("ALTER TABLE vendas ADD COLUMN IF NOT EXISTS origem TEXT DEFAULT 'excel'")
+            self._com_retry(self._criar_pg)
         else:
-            self.con.executescript(_schema(False))
-            cols = [r[1] for r in self.con.execute("PRAGMA table_info(vendas)")]
-            if "origem" not in cols:
-                self.con.execute("ALTER TABLE vendas ADD COLUMN origem TEXT DEFAULT 'excel'")
-        self.commit()
+            self._migrar_sqlite(self._antigas())
+
+    def _criar_pg(self):
+        """Tudo numa transação só: se algo falhar, nada muda. A trava evita duas migrações ao mesmo
+        tempo (servidor, busca diária e painel antigo podem abrir o banco juntos)."""
+        cur = self.con.cursor()
+        cur.execute("SELECT pg_advisory_xact_lock(424242)")
+        antigas = self._antigas()
+        cur.execute(_schema(True))
+        for t in antigas:  # cópia de segurança antes de mexer
+            cur.execute(f"CREATE TABLE IF NOT EXISTS backup_antes_contas_{t} AS SELECT * FROM {t}")
+        cur.execute(_MIGRACAO_PG)
+        cur.execute("ALTER TABLE vendas ADD COLUMN IF NOT EXISTS origem TEXT DEFAULT 'excel'")
+        self.con.commit()
+
+    def _migrar_sqlite(self, antigas):
+        """SQLite não troca chave única de tabela existente: renomeia a antiga, cria a nova e copia."""
+        cx = self.con
+        if antigas:
+            if "vendas" in antigas and "origem" not in [r[1] for r in cx.execute("PRAGMA table_info(vendas)")]:
+                cx.execute("ALTER TABLE vendas ADD COLUMN origem TEXT DEFAULT 'excel'")
+            for t in antigas:
+                cx.execute(f"ALTER TABLE {t} RENAME TO backup_antes_contas_{t}")
+        cx.executescript(_schema(False))
+        cx.execute("INSERT OR IGNORE INTO contas(id, nome) VALUES (1, 'DUO Utilidades')")
+        for t in antigas:
+            novas = {r[1] for r in cx.execute(f"PRAGMA table_info({t})")}
+            cols = [r[1] for r in cx.execute(f"PRAGMA table_info(backup_antes_contas_{t})") if r[1] in novas]
+            lista = ", ".join(cols)
+            cx.execute(f"INSERT INTO {t}({lista}, conta_id) SELECT {lista}, 1 FROM backup_antes_contas_{t}")
+        cx.commit()
 
 
-VERSAO_TABELAS = 4  # aumente sempre que mudar _schema / criar_tabelas
+VERSAO_TABELAS = 5  # aumente sempre que mudar _schema / criar_tabelas
 
 
 def garantir_tabelas(conn):
@@ -146,10 +264,10 @@ def garantir_tabelas(conn):
     return conn
 
 
-def conectar(path=None, url=None):
+def conectar(path=None, url=None, conta=1):
     """Postgres se houver URL (parâmetro ou variável DATABASE_URL); senão SQLite local."""
     url = url or os.environ.get("DATABASE_URL")
-    return garantir_tabelas(Banco(url=url, path=path))
+    return garantir_tabelas(Banco(url=url, path=path, conta=conta))
 
 
 # --------------------------------------------------------------------------- importação
@@ -260,7 +378,7 @@ def _linhas_pacote(cab, filhos):
     return [_linha(cab, f, cab["venda"], {k: campos[k][i] for k in campos}) for i, f in enumerate(filhos)]
 
 
-COLS_GRAVAR = ["venda", "pacote", "data", "estado", "sku", "anuncio", "titulo", "variacao", "unidades", "receita",
+COLS_GRAVAR = ["conta_id", "venda", "pacote", "data", "estado", "sku", "anuncio", "titulo", "variacao", "unidades", "receita",
                "tarifa_venda", "frete_recebido", "tarifa_envio", "ajustes", "total", "cancelada", "origem"]
 
 
@@ -270,17 +388,19 @@ def importar(conn, df):
     as vendas que tinham vindo pela API (estimativas)."""
     df = df.copy()
     df["origem"] = "excel"
+    df["conta_id"] = conn.conta
     cols = COLS_GRAVAR
-    upd = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in ("venda", "sku"))
+    upd = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in ("conta_id", "venda", "sku"))
     sql = (f"INSERT INTO vendas({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
-           f"ON CONFLICT(venda, sku) DO UPDATE SET {upd}")
-    ex = conn.df("SELECT venda, sku, origem FROM vendas")
+           f"ON CONFLICT(conta_id, venda, sku) DO UPDATE SET {upd}")
+    ex = conn.df("SELECT venda, sku, origem FROM vendas WHERE conta_id=?", (conn.conta,))
     registros = df.to_dict("records")
     # a API e o Excel podem escrever o SKU de jeitos diferentes: apaga a versão da API antes
     vendas_excel = {str(r["venda"]) for r in registros}
     api_substituir = sorted({v for v, o in zip(ex["venda"], ex["origem"]) if o == "api" and v in vendas_excel})
     if api_substituir:
-        conn.executemany("DELETE FROM vendas WHERE origem='api' AND venda=?", [(v,) for v in api_substituir])
+        conn.executemany("DELETE FROM vendas WHERE conta_id=? AND origem='api' AND venda=?",
+                         [(conn.conta, v) for v in api_substituir])
         ex = ex[~((ex["origem"] == "api") & ex["venda"].isin(api_substituir))]
     existentes = set(zip(ex["venda"], ex["sku"]))
     atualizadas = sum((r["venda"], r["sku"]) in existentes for r in registros)
@@ -297,7 +417,8 @@ def importar_api(conn, df):
         return 0, 0
     df = df.copy()
     df["origem"] = "api"
-    ex = conn.df("SELECT venda, cancelada FROM vendas")
+    df["conta_id"] = conn.conta
+    ex = conn.df("SELECT venda, cancelada FROM vendas WHERE conta_id=?", (conn.conta,))
     ja = set(ex["venda"])
     ja_cancel = set(ex.loc[ex["cancelada"].astype(int) == 1, "venda"])
     novos = df[~df["venda"].isin(ja)]
@@ -305,28 +426,28 @@ def importar_api(conn, df):
     if len(novos):
         cols = COLS_GRAVAR
         sql = (f"INSERT INTO vendas({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
-               f"ON CONFLICT(venda, sku) DO NOTHING")
+               f"ON CONFLICT(conta_id, venda, sku) DO NOTHING")
         conn.executemany(sql, [tuple(r[c] for c in cols) for r in novos.to_dict("records")])
     if cancelar:
-        conn.executemany("UPDATE vendas SET cancelada=1 WHERE venda=?", [(v,) for v in cancelar])
+        conn.executemany("UPDATE vendas SET cancelada=1 WHERE conta_id=? AND venda=?", [(conn.conta, v) for v in cancelar])
     conn.commit()
     return len(novos), len(cancelar)
 
 
 # --------------------------------------------------------------------------- configurações (tokens da API)
 def ler_config(conn, chave):
-    d = conn.df("SELECT valor FROM config WHERE chave=?", (chave,))
+    d = conn.df("SELECT valor FROM config WHERE conta_id=? AND chave=?", (conn.conta, chave))
     return None if d.empty else d["valor"].iloc[0]
 
 
 def gravar_config(conn, chave, valor):
-    conn.execute("INSERT INTO config(chave, valor) VALUES(?,?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor",
-                 (chave, valor))
+    conn.execute("INSERT INTO config(conta_id, chave, valor) VALUES(?,?,?) "
+                 "ON CONFLICT(conta_id, chave) DO UPDATE SET valor=excluded.valor", (conn.conta, chave, valor))
     conn.commit()
 
 
 def apagar_config(conn, chave):
-    conn.execute("DELETE FROM config WHERE chave=?", (chave,))
+    conn.execute("DELETE FROM config WHERE conta_id=? AND chave=?", (conn.conta, chave))
     conn.commit()
 
 
@@ -334,41 +455,41 @@ def apagar_config(conn, chave):
 def salvar_custo(conn, sku, custo, vigencia):
     """Grava custo unitário vigente a partir de 'vigencia'. Vendas anteriores a essa data não mudam."""
     conn.execute(
-        "INSERT INTO custos(sku, custo, vigencia_inicio, criado_em) VALUES(?,?,?,?) "
-        "ON CONFLICT(sku, vigencia_inicio) DO UPDATE SET custo=excluded.custo, criado_em=excluded.criado_em",
-        (sku, float(custo), pd.Timestamp(vigencia).date().isoformat(), datetime.now().isoformat(timespec="seconds")))
+        "INSERT INTO custos(conta_id, sku, custo, vigencia_inicio, criado_em) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(conta_id, sku, vigencia_inicio) DO UPDATE SET custo=excluded.custo, criado_em=excluded.criado_em",
+        (conn.conta, sku, float(custo), pd.Timestamp(vigencia).date().isoformat(), datetime.now().isoformat(timespec="seconds")))
     conn.commit()
 
 
 def substituir_historico(conn, sku, custo, vigencia):
     """Apaga o histórico do SKU e deixa um único custo (corrige também as vendas antigas)."""
-    conn.execute("DELETE FROM custos WHERE sku=?", (sku,))
+    conn.execute("DELETE FROM custos WHERE conta_id=? AND sku=?", (conn.conta, sku))
     salvar_custo(conn, sku, custo, vigencia)
 
 
 def apagar_custo(conn, custo_id):
-    conn.execute("DELETE FROM custos WHERE id=?", (int(custo_id),))
+    conn.execute("DELETE FROM custos WHERE conta_id=? AND id=?", (conn.conta, int(custo_id)))
     conn.commit()
 
 
 def historico_custos(conn, sku=None):
-    q = "SELECT id, sku, custo, vigencia_inicio FROM custos"
-    args = ()
+    q = "SELECT id, sku, custo, vigencia_inicio FROM custos WHERE conta_id=?"
+    args = (conn.conta,)
     if sku:
-        q, args = q + " WHERE sku=?", (sku,)
+        q, args = q + " AND sku=?", (conn.conta, sku)
     return conn.df(q + " ORDER BY sku, vigencia_inicio DESC", args)
 
 
 # --------------------------------------------------------------------------- dados + custo
 def carregar(conn):
     """Vendas com o custo vigente na data de cada venda (merge_asof) e o lucro calculado."""
-    v = conn.df("SELECT * FROM vendas")
+    v = conn.df("SELECT * FROM vendas WHERE conta_id=?", (conn.conta,))
     if v.empty:
         return v
     v["data_dt"] = pd.to_datetime(v["data"])
     v["dia"] = v["data_dt"].dt.normalize()
     v["cancelada"] = v["cancelada"].astype(bool)
-    c = conn.df("SELECT sku, custo, vigencia_inicio FROM custos")
+    c = conn.df("SELECT sku, custo, vigencia_inicio FROM custos WHERE conta_id=?", (conn.conta,))
     v = v.sort_values("dia")
     if c.empty:
         v["custo_unit"] = np.nan
@@ -389,19 +510,20 @@ def carregar(conn):
 def salvar_imposto(conn, aliquota, vigencia):
     """Alíquota (%) sobre a receita das vendas a partir de 'vigencia'. Vendas anteriores não mudam."""
     conn.execute(
-        "INSERT INTO impostos(vigencia_inicio, aliquota, criado_em) VALUES(?,?,?) "
-        "ON CONFLICT(vigencia_inicio) DO UPDATE SET aliquota=excluded.aliquota, criado_em=excluded.criado_em",
-        (pd.Timestamp(vigencia).date().isoformat(), float(aliquota), datetime.now().isoformat(timespec="seconds")))
+        "INSERT INTO impostos(conta_id, vigencia_inicio, aliquota, criado_em) VALUES(?,?,?,?) "
+        "ON CONFLICT(conta_id, vigencia_inicio) DO UPDATE SET aliquota=excluded.aliquota, criado_em=excluded.criado_em",
+        (conn.conta, pd.Timestamp(vigencia).date().isoformat(), float(aliquota), datetime.now().isoformat(timespec="seconds")))
     conn.commit()
 
 
 def apagar_imposto(conn, imposto_id):
-    conn.execute("DELETE FROM impostos WHERE id=?", (int(imposto_id),))
+    conn.execute("DELETE FROM impostos WHERE conta_id=? AND id=?", (conn.conta, int(imposto_id)))
     conn.commit()
 
 
 def listar_impostos(conn):
-    return conn.df("SELECT id, vigencia_inicio, aliquota FROM impostos ORDER BY vigencia_inicio DESC")
+    return conn.df("SELECT id, vigencia_inicio, aliquota FROM impostos WHERE conta_id=? ORDER BY vigencia_inicio DESC",
+                   (conn.conta,))
 
 
 def aplicar_imposto(v, impostos):
@@ -452,19 +574,19 @@ SEM_VENDAS = "(sem vendas no período)"
 def salvar_publicidade(conn, mes, valor, sku=""):
     """Gasto com publicidade de um mês (AAAA-MM). sku vazio = conta inteira (rateado pela receita)."""
     conn.execute(
-        "INSERT INTO publicidade(mes, sku, valor, criado_em) VALUES(?,?,?,?) "
-        "ON CONFLICT(mes, sku) DO UPDATE SET valor=excluded.valor, criado_em=excluded.criado_em",
-        (str(mes)[:7], sku or "", float(valor), datetime.now().isoformat(timespec="seconds")))
+        "INSERT INTO publicidade(conta_id, mes, sku, valor, criado_em) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(conta_id, mes, sku) DO UPDATE SET valor=excluded.valor, criado_em=excluded.criado_em",
+        (conn.conta, str(mes)[:7], sku or "", float(valor), datetime.now().isoformat(timespec="seconds")))
     conn.commit()
 
 
 def apagar_publicidade(conn, pub_id):
-    conn.execute("DELETE FROM publicidade WHERE id=?", (int(pub_id),))
+    conn.execute("DELETE FROM publicidade WHERE conta_id=? AND id=?", (conn.conta, int(pub_id)))
     conn.commit()
 
 
 def listar_publicidade(conn):
-    return conn.df("SELECT id, mes, sku, valor FROM publicidade ORDER BY mes DESC, sku")
+    return conn.df("SELECT id, mes, sku, valor FROM publicidade WHERE conta_id=? ORDER BY mes DESC, sku", (conn.conta,))
 
 
 def publicidade_rateada(pub, v_todos, inicio, fim, freq):

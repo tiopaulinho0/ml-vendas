@@ -321,7 +321,7 @@ def sincronizar(conn, cfg, inicio, fim, progresso=None, rotulo=""):
     t = tokens(conn)
     seller = t.get("user_id") or conta(conn, cfg)["id"]
     pedidos = buscar_pedidos(cli, seller, inicio, fim, progresso)
-    existentes = set(conn.df("SELECT DISTINCT venda FROM vendas")["venda"])
+    existentes = set(conn.df("SELECT DISTINCT venda FROM vendas WHERE conta_id=?", (conn.conta,))["venda"])
     # só consulta o frete dos envios que têm algum pedido novo (economiza chamadas)
     envios = sorted({(p.get("shipping") or {}).get("id") for p in pedidos
                      if str(p["id"]) not in existentes and (p.get("shipping") or {}).get("id")})
