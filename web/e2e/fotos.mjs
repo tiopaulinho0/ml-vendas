@@ -111,7 +111,7 @@ await page.getByRole("button", { name: "Importar vendas" }).click();
 await page.getByText("Importação concluída").waitFor();
 
 // ---------- cancelamentos
-await page.getByRole("link", { name: "Cancelamentos", exact: true }).click();
+await page.getByLabel("Menu principal").getByRole("link", { name: "Cancelamentos" }).click();
 await page.getByRole("heading", { name: "Cancelamentos", exact: true }).waitFor();
 await page.getByRole("heading", { name: "Motivos" }).waitFor();
 await esperarDados(page);
