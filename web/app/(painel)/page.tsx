@@ -44,7 +44,7 @@ function CartaoAlerta({ a }: { a: Alerta }) {
   return (
     <div className="alerta info"><IconeVolta cor="#2968C8" tam={20} />
       <div><b>{a.quantidade} venda{a.quantidade > 1 ? "s" : ""} cancelada{a.quantidade > 1 ? "s" : ""} ou devolvida{a.quantidade > 1 ? "s" : ""}</b><br />
-        <span>{pct(a.taxa)} dos pedidos{a.taxa_anterior !== null ? ` (período anterior: ${pct(a.taxa_anterior)})` : ""}.</span></div>
+        <span>{pct(a.taxa)} dos pedidos{a.taxa_anterior !== null ? ` (período anterior: ${pct(a.taxa_anterior)})` : ""}. <Link className="link" href="/canceladas">Ver motivos e valores</Link></span></div>
     </div>
   );
 }

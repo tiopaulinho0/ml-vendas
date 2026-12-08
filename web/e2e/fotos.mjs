@@ -110,6 +110,13 @@ await page.screenshot({ path: `${OUT}/11-vendas-importar.png`, fullPage: false }
 await page.getByRole("button", { name: "Importar vendas" }).click();
 await page.getByText("Importação concluída").waitFor();
 
+// ---------- cancelamentos
+await page.getByRole("link", { name: "Cancelamentos", exact: true }).click();
+await page.getByRole("heading", { name: "Cancelamentos", exact: true }).waitFor();
+await page.getByRole("heading", { name: "Motivos" }).waitFor();
+await esperarDados(page);
+await page.screenshot({ path: `${OUT}/12b-cancelamentos.png`, fullPage: true });
+
 // ---------- integrações (no teste, o servidor não tem a aplicação do Mercado Livre)
 await page.getByRole("link", { name: /Integrações/ }).first().click();
 await page.getByRole("heading", { name: "Mercado Livre" }).waitFor();

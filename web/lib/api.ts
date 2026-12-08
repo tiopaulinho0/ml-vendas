@@ -101,6 +101,7 @@ export const api = {
 
   // vendas
   vendas: (p: { inicio: string; fim: string; filtro: string; busca?: string }) => pedir<Vendas>(`/api/vendas?${qs(p)}`),
+  canceladas: (p: { inicio: string; fim: string; busca?: string }) => pedir<Canceladas>(`/api/canceladas?${qs(p)}`),
   importar: (arquivo: Blob, confirmar: boolean) =>
     pedir<Importacao>(`/api/vendas/importar?${qs({ confirmar: confirmar ? "true" : "" })}`, {
       method: "POST",
@@ -255,6 +256,30 @@ export type Vendas = {
   resumo: { linhas?: number; pedidos?: number; unidades?: number; receita?: number; liquido?: number; lucro?: number; sem_custo?: number; api?: number };
   cortado?: boolean;
   linhas: LinhaVenda[];
+};
+
+export type LinhaCancelada = {
+  data: string;
+  venda: string;
+  pacote: string | null;
+  sku: string;
+  nome: string | null;
+  foto: string | null;
+  unidades: number;
+  motivo: string;
+  valor_venda: number;
+  reembolsado: number;
+  perdido: number;
+  resultado: number;
+  origem: "excel" | "api";
+};
+
+export type Canceladas = {
+  vazio: boolean;
+  resumo: { linhas?: number; pedidos?: number; unidades?: number; valor_venda?: number; reembolsado?: number; perdido?: number; taxa?: number | null; api?: number };
+  motivos: { motivo: string; quantidade: number; reembolsado: number; perdido: number }[];
+  cortado?: boolean;
+  linhas: LinhaCancelada[];
 };
 
 export type Importacao = {

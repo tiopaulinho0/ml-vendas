@@ -157,6 +157,11 @@ export default function VendasPagina() {
               </div>
             ) : null}
           </section>
+          {filtro === "canceladas" && linhas.length ? (
+            <div className="texto-ajuda" style={{ fontSize: 12 }}>
+              Motivo de cada cancelamento e quanto foi reembolsado ou perdido: veja em <Link className="link" href="/canceladas">Cancelamentos</Link>.
+            </div>
+          ) : null}
           {r.cortado ? <div className="texto-ajuda" style={{ fontSize: 12 }}>Mostrando as {num(linhas.length)} vendas mais recentes. Diminua o período para ver as outras.</div> : null}
         </>
       ) : null}

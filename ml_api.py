@@ -20,6 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -261,6 +262,21 @@ def _data_local(s):
     return dt.replace(second=0, microsecond=0).isoformat()
 
 
+QUEM_CANCELOU = {"buyer": "comprador", "seller": "vendedor", "fraud": "prevenção a fraude", "mediator": "mediação do ML"}
+
+
+def _motivo_cancelamento(p):
+    """Texto do motivo a partir do cancel_detail do pedido (ex.: 'O comprador se arrependeu (comprador)')."""
+    c = p.get("cancel_detail") or {}
+    desc = (c.get("description") or c.get("reason") or "").strip()
+    quem = QUEM_CANCELOU.get(str(c.get("requested_by") or "").lower(), "")
+    if desc and quem:
+        return f"{desc} ({quem})"
+    if quem:
+        return f"Cancelada pelo {quem}" if quem in ("comprador", "vendedor") else f"Cancelada ({quem})"
+    return desc or "Cancelada"
+
+
 def pedidos_para_vendas(pedidos, fretes):
     """Converte os pedidos da API para o mesmo formato das linhas do Excel (1 linha por produto).
 
@@ -270,6 +286,7 @@ def pedidos_para_vendas(pedidos, fretes):
     linhas = []
     for p in pedidos:
         cancelada = int(p.get("status") == "cancelled")
+        motivo = _motivo_cancelamento(p) if cancelada else None
         ship = (p.get("shipping") or {}).get("id")
         for it in p.get("order_items") or []:
             item = it.get("item") or {}
@@ -283,7 +300,7 @@ def pedidos_para_vendas(pedidos, fretes):
                 "anuncio": item.get("id") or "", "titulo": item.get("title") or "", "variacao": variacao,
                 "unidades": un, "receita": round(float(it.get("unit_price") or 0) * un, 2),
                 "tarifa_venda": -round(float(it.get("sale_fee") or 0) * un, 2),
-                "frete_recebido": 0.0, "tarifa_envio": 0.0, "cancelada": cancelada, "_ship": ship,
+                "frete_recebido": 0.0, "tarifa_envio": 0.0, "cancelada": cancelada, "motivo": motivo, "_ship": ship,
             })
     df = pd.DataFrame(linhas)
     if df.empty:
@@ -304,6 +321,7 @@ def pedidos_para_vendas(pedidos, fretes):
     resto = {c: "first" for c in df.columns if c not in num + ["venda", "sku"]}
     df = df.groupby(["venda", "sku"], as_index=False, sort=False).agg({**{c: "sum" for c in num}, **resto})
     # cancelada: o ML devolve o dinheiro ao comprador; sem o relatório não dá para saber a perda exata
+    df["reembolso"] = np.where(df["cancelada"] == 1, -df["receita"], 0.0)
     for c in ("receita", "tarifa_venda", "tarifa_envio"):
         df.loc[df["cancelada"] == 1, c] = 0.0
     df["ajustes"] = 0.0

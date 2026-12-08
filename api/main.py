@@ -354,6 +354,13 @@ def rota_vendas(inicio: Optional[str] = None, fim: Optional[str] = None, atalho:
     return sv.vendas(conn, a, b, filtro, _skus(skus), busca, conta=u["conta"])
 
 
+@app.get("/api/canceladas")
+def rota_canceladas(inicio: Optional[str] = None, fim: Optional[str] = None, atalho: Optional[str] = None,
+                    busca: Optional[str] = Query(None, max_length=80), u=Depends(usuario), conn=Depends(banco)):
+    a, b = _intervalo(conn, inicio, fim, atalho)
+    return sv.canceladas(conn, a, b, busca, conta=u["conta"])
+
+
 TAMANHO_MAX_PLANILHA = 20 * 1024 * 1024
 
 

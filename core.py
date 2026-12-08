@@ -26,6 +26,8 @@ _COLS_VENDAS = """
     ajustes {R},                    -- bônus, reembolsos parciais, acréscimos e outros descontos do ML
     total {R},                      -- valor líquido que o ML informa (já com tudo)
     cancelada INTEGER NOT NULL DEFAULT 0,
+    reembolso {R},                  -- "Cancelamentos e reembolsos" do ML (negativo = devolvido ao comprador)
+    motivo TEXT,                    -- motivo do cancelamento/devolução, como o ML descreve
     origem TEXT DEFAULT 'excel',    -- 'excel' (relatório do ML, valores exatos) ou 'api' (estimativa)
     CONSTRAINT vendas_conta_venda_sku_key UNIQUE(conta_id, venda, sku)
 """
@@ -232,6 +234,8 @@ class Banco:
             cur.execute(f"CREATE TABLE IF NOT EXISTS backup_antes_contas_{t} AS SELECT * FROM {t}")
         cur.execute(_MIGRACAO_PG)
         cur.execute("ALTER TABLE vendas ADD COLUMN IF NOT EXISTS origem TEXT DEFAULT 'excel'")
+        cur.execute("ALTER TABLE vendas ADD COLUMN IF NOT EXISTS reembolso DOUBLE PRECISION")
+        cur.execute("ALTER TABLE vendas ADD COLUMN IF NOT EXISTS motivo TEXT")
         self.con.commit()
 
     def _migrar_sqlite(self, antigas):
@@ -243,6 +247,9 @@ class Banco:
             for t in antigas:
                 cx.execute(f"ALTER TABLE {t} RENAME TO backup_antes_contas_{t}")
         cx.executescript(_schema(False))
+        for col, tipo in (("reembolso", "REAL"), ("motivo", "TEXT")):  # colunas novas em bancos já existentes
+            if col not in [r[1] for r in cx.execute("PRAGMA table_info(vendas)")]:
+                cx.execute(f"ALTER TABLE vendas ADD COLUMN {col} {tipo}")
         cx.execute("INSERT OR IGNORE INTO contas(id, nome) VALUES (1, 'DUO Utilidades')")
         for t in antigas:
             novas = {r[1] for r in cx.execute(f"PRAGMA table_info({t})")}
@@ -252,7 +259,7 @@ class Banco:
         cx.commit()
 
 
-VERSAO_TABELAS = 5  # aumente sempre que mudar _schema / criar_tabelas
+VERSAO_TABELAS = 6  # aumente sempre que mudar _schema / criar_tabelas
 
 
 def garantir_tabelas(conn):
@@ -309,6 +316,9 @@ COLUNAS = {  # nome na planilha -> chave interna (usa a 1ª ocorrência de cada 
     "# de anúncio": "anuncio", "Título do anúncio": "titulo", "Variação": "variacao",
     "Preço unitário de venda do anúncio (BRL)": "preco_unit",
 }
+COLUNAS_OPCIONAIS = {  # usadas quando existem na planilha
+    "Descrição do status": "descricao",
+}
 
 
 def ler_planilha(arquivo):
@@ -325,13 +335,14 @@ def ler_planilha(arquivo):
     h = topo[0]
     pos = {}
     for i, nome in enumerate(raw.iloc[h].tolist()):
-        if nome in COLUNAS and COLUNAS[nome] not in pos:
-            pos[COLUNAS[nome]] = i
+        chave = COLUNAS.get(nome) or COLUNAS_OPCIONAIS.get(nome)
+        if chave and chave not in pos:
+            pos[chave] = i
     faltam = [n for n, k in COLUNAS.items() if k not in pos]
     if faltam:
         raise ValueError(f"Colunas não encontradas na planilha: {faltam}")
     corpo = [{k: str(r[i]).strip() for k, i in pos.items()} for r in raw.iloc[h + 1:].itertuples(index=False)]
-    corpo = [r for r in corpo if r["venda"]]
+    corpo = [{"descricao": "", **r} for r in corpo if r["venda"]]
 
     linhas, i, n = [], 0, len(corpo)
     while i < n:
@@ -358,15 +369,25 @@ def _cancelada(cab):
     return int(canc < 0 and abs(canc) >= 0.5 * rec)
 
 
+def _motivo(cab):
+    """Motivo do cancelamento: a descrição do status do ML (ou o próprio estado, se não houver)."""
+    desc = str(cab.get("descricao") or "").strip()
+    est = str(cab.get("estado") or "").strip()
+    return desc or est or None
+
+
 def _linha(cab, r, pacote, partes=None):
     un = int(_num(r["un"]))
+    canc = _cancelada(cab)
     base = {
         "venda": r["venda"], "pacote": pacote, "data": _data(r["data"]), "estado": r["estado"],
         "sku": r["sku"] or r["anuncio"] or "(sem SKU)", "anuncio": r["anuncio"], "titulo": r["titulo"],
-        "variacao": r["variacao"], "unidades": un, "cancelada": _cancelada(cab),
+        "variacao": r["variacao"], "unidades": un, "cancelada": canc,
+        "motivo": _motivo(cab) if canc else None,
     }
-    p = partes or {k: _num(cab[k]) for k in ("receita", "tarifa_venda", "frete_recebido", "tarifa_envio", "total")}
+    p = partes or {k: _num(cab[k]) for k in ("receita", "tarifa_venda", "frete_recebido", "tarifa_envio", "total", "cancel")}
     base.update(p)
+    base["reembolso"] = base.pop("cancel")
     base["ajustes"] = round(base["total"] - base["receita"] - base["tarifa_venda"]
                             - base["frete_recebido"] - base["tarifa_envio"], 2)
     return base
@@ -374,12 +395,17 @@ def _linha(cab, r, pacote, partes=None):
 
 def _linhas_pacote(cab, filhos):
     pesos = [_num(f["preco_unit"]) * _num(f["un"]) for f in filhos]
-    campos = {k: _ratear(_num(cab[k]), pesos) for k in ("receita", "tarifa_venda", "frete_recebido", "tarifa_envio", "total")}
+    campos = {k: _ratear(_num(cab[k]), pesos) for k in ("receita", "tarifa_venda", "frete_recebido", "tarifa_envio", "total", "cancel")}
     return [_linha(cab, f, cab["venda"], {k: campos[k][i] for k in campos}) for i, f in enumerate(filhos)]
 
 
 COLS_GRAVAR = ["conta_id", "venda", "pacote", "data", "estado", "sku", "anuncio", "titulo", "variacao", "unidades", "receita",
-               "tarifa_venda", "frete_recebido", "tarifa_envio", "ajustes", "total", "cancelada", "origem"]
+               "tarifa_venda", "frete_recebido", "tarifa_envio", "ajustes", "total", "cancelada", "reembolso", "motivo", "origem"]
+
+
+def _sem_nan(x):
+    """NaN do pandas vira NULL no banco (no Postgres, NaN numa coluna de texto viraria o texto 'NaN')."""
+    return None if isinstance(x, float) and x != x else x
 
 
 def importar(conn, df):
@@ -387,6 +413,9 @@ def importar(conn, df):
     (status e valores mudam com o tempo). O Excel tem os valores exatos, então ele substitui
     as vendas que tinham vindo pela API (estimativas)."""
     df = df.copy()
+    for c in ("reembolso", "motivo"):
+        if c not in df.columns:
+            df[c] = None
     df["origem"] = "excel"
     df["conta_id"] = conn.conta
     cols = COLS_GRAVAR
@@ -404,7 +433,7 @@ def importar(conn, df):
         ex = ex[~((ex["origem"] == "api") & ex["venda"].isin(api_substituir))]
     existentes = set(zip(ex["venda"], ex["sku"]))
     atualizadas = sum((r["venda"], r["sku"]) in existentes for r in registros)
-    conn.executemany(sql, [tuple(r[c] for c in cols) for r in registros])
+    conn.executemany(sql, [tuple(_sem_nan(r[c]) for c in cols) for r in registros])
     conn.commit()
     return len(registros) - atualizadas, atualizadas
 
@@ -416,6 +445,9 @@ def importar_api(conn, df):
     if df.empty:
         return 0, 0
     df = df.copy()
+    for c in ("reembolso", "motivo"):
+        if c not in df.columns:
+            df[c] = None
     df["origem"] = "api"
     df["conta_id"] = conn.conta
     ex = conn.df("SELECT venda, cancelada FROM vendas WHERE conta_id=?", (conn.conta,))
@@ -427,9 +459,14 @@ def importar_api(conn, df):
         cols = COLS_GRAVAR
         sql = (f"INSERT INTO vendas({','.join(cols)}) VALUES({','.join('?' * len(cols))}) "
                f"ON CONFLICT(conta_id, venda, sku) DO NOTHING")
-        conn.executemany(sql, [tuple(r[c] for c in cols) for r in novos.to_dict("records")])
+        conn.executemany(sql, [tuple(_sem_nan(r[c]) for c in cols) for r in novos.to_dict("records")])
     if cancelar:
-        conn.executemany("UPDATE vendas SET cancelada=1 WHERE conta_id=? AND venda=?", [(conn.conta, v) for v in cancelar])
+        # o Excel tem o reembolso exato; para as vendas da API, o ML devolve a receita ao comprador
+        motivos = df[df["venda"].isin(cancelar)].groupby("venda")["motivo"].first().dropna().to_dict()
+        conn.executemany("UPDATE vendas SET cancelada=1, motivo=COALESCE(motivo, ?), "
+                         "reembolso=CASE WHEN origem='api' AND reembolso IS NULL THEN -receita ELSE reembolso END "
+                         "WHERE conta_id=? AND venda=?",
+                         [(motivos.get(v), conn.conta, v) for v in cancelar])
     conn.commit()
     return len(novos), len(cancelar)
 

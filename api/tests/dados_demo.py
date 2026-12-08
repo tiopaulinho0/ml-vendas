@@ -29,6 +29,10 @@ PRODUTOS = [
 ]
 
 
+MOTIVOS_DEMO = ["O comprador se arrependeu da compra", "O comprador se arrependeu da compra",
+                "Produto chegou com defeito", "Atraso na entrega", "Você cancelou a venda (sem estoque)"]
+
+
 def criar(path, hoje=None, semente=42):
     if os.path.exists(path):
         os.remove(path)
@@ -57,6 +61,8 @@ def criar(path, hoje=None, semente=42):
                     "receita": receita, "tarifa_venda": 0.0 if cancelada else tarifa, "frete_recebido": 0.0,
                     "tarifa_envio": frete, "ajustes": 0.0,
                     "total": frete if cancelada else round(receita + tarifa + frete, 2), "cancelada": int(cancelada),
+                    "reembolso": -receita if cancelada else 0.0,
+                    "motivo": rnd.choice(MOTIVOS_DEMO) if cancelada else None,
                 })
         d += timedelta(days=1)
     core.importar(conn, pd.DataFrame(linhas))

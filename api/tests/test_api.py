@@ -312,6 +312,56 @@ def test_importar_planilha(token):
     assert cli.get("/api/vendas", params=dez, headers=h(token)).json()["resumo"]["linhas"] == 2
 
 
+# ------------------------------------------------------------------ vendas canceladas
+def test_canceladas(token):
+    r = cli.get("/api/canceladas", params=NOV, headers=h(token)).json()
+    assert r["vazio"] is False and len(r["linhas"]) == 1
+    x = r["linhas"][0]
+    assert x["motivo"] == "O comprador se arrependeu da compra" and x["data"].startswith("2026-11-06")
+    assert x["valor_venda"] == 60.0 and x["reembolsado"] == 60.0 and x["perdido"] == 8.0 and x["resultado"] == -8.0
+    s = r["resumo"]
+    assert s["pedidos"] == 1 and s["reembolsado"] == 60.0 and s["perdido"] == 8.0
+    assert s["taxa"] == pytest.approx(100 / 17, abs=0.01)
+    assert r["motivos"] == [{"motivo": "O comprador se arrependeu da compra", "quantidade": 1, "reembolsado": 60.0, "perdido": 8.0}]
+    assert len(cli.get("/api/canceladas", params={**NOV, "busca": "arrepend"}, headers=h(token)).json()["linhas"]) == 1
+    assert cli.get("/api/canceladas", params={**NOV, "busca": "xyz"}, headers=h(token)).json()["linhas"] == []
+    assert cli.get("/api/canceladas", params=NOV).status_code == 401
+    json.dumps(r, allow_nan=False)
+
+
+def test_canceladas_da_planilha(token):
+    xlsx = dados_teste.planilha_ml(dados_teste.PLANILHA_CANCELAMENTOS, dados_teste.CABECALHO_COM_DESCRICAO)
+    bin_ = {**h(token), "Content-Type": "application/octet-stream"}
+    r = cli.post("/api/vendas/importar", params={"confirmar": "true"}, content=xlsx, headers=bin_).json()
+    assert r["gravado"] is True and r["novas"] == 3
+    jan = {"inicio": "2027-01-01", "fim": "2027-01-31"}
+    c = cli.get("/api/canceladas", params=jan, headers=h(token)).json()
+    por_venda = {x["venda"]: x for x in c["linhas"]}
+    assert set(por_venda) == {"9102", "9103"}
+    assert por_venda["9102"]["motivo"] == "O comprador desistiu da compra"  # Descrição do status
+    assert por_venda["9103"]["motivo"] == "Devolução finalizada"            # sem descrição: usa o Estado
+    assert por_venda["9102"]["reembolsado"] == 80.0 and por_venda["9102"]["perdido"] == 9.0
+    assert por_venda["9103"]["reembolsado"] == 160.0 and por_venda["9103"]["perdido"] == 18.0
+    assert c["resumo"]["reembolsado"] == 240.0 and c["resumo"]["perdido"] == 27.0
+    assert c["resumo"]["taxa"] == pytest.approx(200 / 3, abs=0.01)
+
+
+def test_motivo_vindo_da_api():
+    import ml_api
+    pedidos = [{"id": 1, "status": "cancelled", "date_created": "2026-12-01T10:00:00.000-03:00",
+                "cancel_detail": {"requested_by": "buyer", "description": "Mudou de ideia"},
+                "order_items": [{"item": {"id": "MLB1", "title": "Caneca", "seller_sku": "CANECA"},
+                                 "quantity": 2, "unit_price": 40, "sale_fee": 5}]},
+               {"id": 2, "status": "cancelled", "date_created": "2026-12-02T10:00:00.000-03:00",
+                "cancel_detail": {"requested_by": "seller"},
+                "order_items": [{"item": {"id": "MLB1", "title": "Caneca", "seller_sku": "CANECA"},
+                                 "quantity": 1, "unit_price": 40, "sale_fee": 5}]}]
+    df = ml_api.pedidos_para_vendas(pedidos, {}).set_index("venda")
+    assert df.loc["1", "motivo"] == "Mudou de ideia (comprador)" and df.loc["1", "reembolso"] == -80.0
+    assert df.loc["2", "motivo"] == "Cancelada pelo vendedor"
+    assert df.loc["1", "receita"] == 0.0 and df.loc["1", "cancelada"] == 1
+
+
 # ------------------------------------------------------------------ integrações
 def test_integracoes_sem_configurar(token):
     r = cli.get("/api/integracoes", headers=h(token)).json()["mercado_livre"]

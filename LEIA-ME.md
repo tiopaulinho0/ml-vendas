@@ -36,6 +36,8 @@ entre as URLs de redirecionamento.
 3. **Custos e impostos**: custo de cada produto (com data, as vendas antigas não mudam), gasto mensal
    com publicidade e alíquota de imposto.
 4. **Visão geral**, **Produtos** (ranking e curva ABC) e **Calculadora de preço**.
+5. **Cancelamentos**: cada venda cancelada ou devolvida com data, motivo, valor da venda, quanto foi
+   reembolsado ao comprador e quanto você perdeu, mais um resumo por motivo e download em CSV.
 
 ## Busca automática diária (GitHub Actions)
 Todo dia às 06:17 (Brasília) o GitHub roda `buscar_vendas.py` para **todas as contas conectadas** ao
@@ -47,6 +49,10 @@ O GitHub pausa agendamentos de repositórios sem alteração por 60 dias; se aco
 - Lucro = Líquido − custo unitário vigente na data da venda × unidades − imposto − publicidade.
 - Imposto = receita × alíquota vigente na data da venda (vendas canceladas não pagam).
 - Venda cancelada/devolvida: sem custo de mercadoria (volta ao estoque); o prejuízo de frete entra no lucro.
+- Cancelamentos: motivo = coluna "Descrição do status" do Excel (se não houver, o "Estado"); pela API, o
+  motivo informado pelo ML no pedido. Reembolsado = "Cancelamentos e reembolsos" (devolvido ao comprador, não
+  sai do seu bolso). Perdido = "Total" negativo da venda cancelada (frete e tarifas que ficaram com você).
+  Vendas importadas antes de dezembro/2026 ganham o motivo exato ao reimportar o Excel do mês.
 - Pedido em pacote: valores do pacote rateados entre os produtos pelo preço.
 - Venda sem custo cadastrado: fica fora do lucro e da margem até você cadastrar.
 - Publicidade: o valor do mês é espalhado igualmente pelos dias. O valor da conta inteira é dividido entre

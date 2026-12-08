@@ -48,6 +48,8 @@ def _linhas_de_exemplo():
     out = {}
     for t in TABELAS:
         d = c.df(f"SELECT * FROM {t}").drop(columns="conta_id")
+        if t == "vendas":  # colunas que surgiram depois da versão 4
+            d = d.drop(columns=["reembolso", "motivo"])
         out[t] = d
     return out
 

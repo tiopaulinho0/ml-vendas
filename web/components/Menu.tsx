@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { sair, type Eu } from "@/lib/api";
 import { textoAtualizado } from "@/lib/formato";
-import { IconeCalculadora, IconeLink, IconeLista, IconeMarca, IconeMoeda, IconeTrofeu, IconeVisao } from "./Icones";
+import { IconeCalculadora, IconeCancelada, IconeLink, IconeLista, IconeMarca, IconeMoeda, IconeTrofeu, IconeVisao } from "./Icones";
 
 const ITENS = [
   { href: "/", nome: "Visão geral", Icone: IconeVisao },
@@ -11,6 +11,7 @@ const ITENS = [
   { href: "/calculadora", nome: "Calculadora de preço", curto: "Preço", Icone: IconeCalculadora },
   { href: "/custos", nome: "Custos e impostos", curto: "Custos", Icone: IconeMoeda },
   { href: "/vendas", nome: "Vendas", Icone: IconeLista },
+  { href: "/canceladas", nome: "Cancelamentos", Icone: IconeCancelada },
   { href: "/integracoes", nome: "Integrações", Icone: IconeLink },
 ];
 
