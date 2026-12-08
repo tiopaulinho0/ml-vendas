@@ -193,3 +193,147 @@ def test_atalhos(token):
         assert r.status_code == 200, (at, r.text)
     tudo = cli.get("/api/resumo", params={"atalho": "tudo"}, headers=h(token)).json()
     assert tudo["periodo"]["inicio"] == "2026-10-01"
+
+
+# ------------------------------------------------------------------ custos, imposto e publicidade
+# (estes testes mudam o banco; cada um desfaz o que fez, e ficam no fim do arquivo)
+def test_cors_libera_delete():
+    r = cli.options("/api/custos/1", headers={"Origin": "https://painel.exemplo.com",
+                                              "Access-Control-Request-Method": "DELETE"})
+    assert r.status_code == 200 and "DELETE" in r.headers.get("access-control-allow-methods", "")
+
+
+def test_custos_lista(token):
+    r = cli.get("/api/custos", headers=h(token)).json()
+    skus = {p["sku"]: p for p in r["produtos"]}
+    assert skus["BONE-PT"]["custo"] == 25.0 and skus["BONE-PT"]["desde"] == "2026-09-01"
+    assert [p["sku"] for p in r["sem_custo"]] == ["SEMCUSTO"]
+    assert skus["SEMCUSTO"]["vendas_sem_custo"] == 1 and skus["SEMCUSTO"]["sem_custo_desde"] == "2026-11-05"
+
+
+def test_custo_de_um_sku(token):
+    r = cli.get("/api/custos/sku", params={"sku": "BONE-PT"}, headers=h(token)).json()
+    assert [x["custo"] for x in r["historico"]] == [25.0]
+    assert sum(x["vendas"] for x in r["vendas_por_dia"]) == 30  # a cancelada não conta
+    assert cli.get("/api/custos/sku", params={"sku": "NAOEXISTE"}, headers=h(token)).status_code == 404
+
+
+def test_cadastrar_custo_muda_o_lucro(token):
+    r = cli.post("/api/custos/lote", headers=h(token),
+                 json={"itens": [{"sku": "SEMCUSTO", "custo": 20, "vigencia": "2026-11-01"}]})
+    assert r.status_code == 200, r.text
+    # venda sem custo: R$ 80 - 11,20 tarifa - 8 frete - 40 custo - 4,80 imposto = R$ 16
+    lucro = cli.get("/api/resumo", params=NOV, headers=h(token)).json()["indicadores"]["lucro"]["valor"]
+    assert lucro == pytest.approx(108.0)
+    assert cli.get("/api/custos", headers=h(token)).json()["sem_custo"] == []
+    hist = cli.get("/api/custos/sku", params={"sku": "SEMCUSTO"}, headers=h(token)).json()["historico"]
+    assert cli.delete(f"/api/custos/{hist[0]['id']}", headers=h(token)).status_code == 200
+    lucro = cli.get("/api/resumo", params=NOV, headers=h(token)).json()["indicadores"]["lucro"]["valor"]
+    assert lucro == pytest.approx(92.0)
+
+
+def test_novo_custo_com_data_e_substituir_historico(token):
+    cli.post("/api/custos", headers=h(token), json={"sku": "BONE-PT", "custo": 30, "vigencia": "2026-11-01"})
+    hist = cli.get("/api/custos/sku", params={"sku": "BONE-PT"}, headers=h(token)).json()["historico"]
+    assert [(x["vigencia_inicio"], x["custo"]) for x in hist] == [("2026-11-01", 30.0), ("2026-09-01", 25.0)]
+    cli.post("/api/custos", headers=h(token),
+             json={"sku": "BONE-PT", "custo": 25, "vigencia": "2026-09-01", "substituir": True})
+    hist = cli.get("/api/custos/sku", params={"sku": "BONE-PT"}, headers=h(token)).json()["historico"]
+    assert [(x["vigencia_inicio"], x["custo"]) for x in hist] == [("2026-09-01", 25.0)]
+
+
+def test_custo_invalido(token):
+    assert cli.post("/api/custos", headers=h(token), json={"sku": "BONE-PT", "custo": 0, "vigencia": "2026-11-01"}).status_code == 422
+    assert cli.post("/api/custos", headers=h(token), json={"sku": "XYZ", "custo": 5, "vigencia": "2026-11-01"}).status_code == 404
+    assert cli.post("/api/custos/lote", headers=h(token), json={"itens": []}).status_code == 422
+
+
+def test_imposto(token):
+    r = cli.get("/api/impostos", headers=h(token)).json()
+    assert [(x["vigencia_inicio"], x["aliquota"]) for x in r["itens"]] == [("2026-10-01", 6.0)]
+    assert r["primeira_venda"] == "2026-10-01"
+    assert cli.post("/api/impostos", headers=h(token), json={"aliquota": 8, "vigencia": "2026-11-01"}).status_code == 200
+    novo = cli.get("/api/impostos", headers=h(token)).json()["itens"][0]
+    assert novo["aliquota"] == 8.0
+    # 2 pontos a mais sobre os R$ 1.100 das vendas com custo = R$ 22 a menos de lucro
+    lucro = cli.get("/api/resumo", params=NOV, headers=h(token)).json()["indicadores"]["lucro"]["valor"]
+    assert lucro == pytest.approx(92.0 - 22.0)
+    cli.delete(f"/api/impostos/{novo['id']}", headers=h(token))
+    assert len(cli.get("/api/impostos", headers=h(token)).json()["itens"]) == 1
+    assert cli.post("/api/impostos", headers=h(token), json={"aliquota": 60, "vigencia": "2026-11-01"}).status_code == 422
+
+
+def test_publicidade(token):
+    r = cli.get("/api/publicidade", headers=h(token)).json()
+    assert {(x["mes"], x["valor"]) for x in r["itens"]} == {("2026-10", 100.0), ("2026-11", 60.0)}
+    assert "2026-11" in r["meses"]
+    nov = next(x for x in r["por_mes"] if x["mes"] == "2026-11")
+    assert nov["tacos"] == pytest.approx(60 / 1180 * 100)
+    assert cli.post("/api/publicidade", headers=h(token), json={"mes": "2026-11", "sku": "RELOGIO", "valor": 10}).status_code == 200
+    itens = cli.get("/api/publicidade", headers=h(token)).json()["itens"]
+    novo = next(x for x in itens if x["sku"] == "RELOGIO")
+    assert novo["nome"] == "Produto RELOGIO"
+    cli.delete(f"/api/publicidade/{novo['id']}", headers=h(token))
+    assert len(cli.get("/api/publicidade", headers=h(token)).json()["itens"]) == 2
+    assert cli.post("/api/publicidade", headers=h(token), json={"mes": "2026-13", "valor": 10}).status_code == 422
+    assert cli.post("/api/publicidade", headers=h(token), json={"mes": "2026-11", "sku": "XYZ", "valor": 10}).status_code == 404
+
+
+# ------------------------------------------------------------------ vendas
+def test_lista_de_vendas(token):
+    r = cli.get("/api/vendas", params=NOV, headers=h(token)).json()
+    assert r["contagem"] == {"todas": 17, "efetivas": 16, "canceladas": 1, "sem_custo": 1}
+    assert r["resumo"]["receita"] == pytest.approx(1180.0)
+    assert r["linhas"][0]["data"] >= r["linhas"][-1]["data"]  # mais recentes primeiro
+    c = cli.get("/api/vendas", params={**NOV, "filtro": "canceladas"}, headers=h(token)).json()["linhas"]
+    assert len(c) == 1 and c[0]["situacao"] == "cancelada" and c[0]["lucro"] == -8.0
+    s = cli.get("/api/vendas", params={**NOV, "busca": "relog"}, headers=h(token)).json()
+    assert s["resumo"]["linhas"] == 5 and {x["sku"] for x in s["linhas"]} == {"RELOGIO"}
+    assert cli.get("/api/vendas", params={**NOV, "filtro": "outra"}, headers=h(token)).status_code == 422
+    json.dumps(r, allow_nan=False)
+
+
+def test_importar_planilha(token):
+    xlsx = dados_teste.planilha_ml(dados_teste.PLANILHA_DEZEMBRO)
+    bin_ = {**h(token), "Content-Type": "application/octet-stream"}
+    assert cli.post("/api/vendas/importar", content=b"isto nao e excel", headers=bin_).status_code == 400
+    assert cli.post("/api/vendas/importar", content=b"", headers=bin_).status_code == 400
+    r = cli.post("/api/vendas/importar", content=xlsx, headers=bin_).json()
+    assert r["gravado"] is False and r["novas"] == 2 and r["skus_novos"] == ["CANECA"]
+    dez = {"inicio": "2026-12-01", "fim": "2026-12-31"}
+    assert cli.get("/api/vendas", params=dez, headers=h(token)).json()["resumo"]["linhas"] == 0  # prévia não grava
+    r = cli.post("/api/vendas/importar", params={"confirmar": "true"}, content=xlsx, headers=bin_).json()
+    assert r["gravado"] is True and r["novas"] == 2 and r["atualizadas"] == 0
+    v = cli.get("/api/vendas", params=dez, headers=h(token)).json()
+    assert v["resumo"]["receita"] == pytest.approx(150.0) and v["contagem"]["sem_custo"] == 2
+    # reenviar a mesma planilha não duplica
+    r = cli.post("/api/vendas/importar", params={"confirmar": "true"}, content=xlsx, headers=bin_).json()
+    assert r["novas"] == 0 and r["atualizadas"] == 2
+    assert cli.get("/api/vendas", params=dez, headers=h(token)).json()["resumo"]["linhas"] == 2
+
+
+# ------------------------------------------------------------------ integrações
+def test_integracoes_sem_configurar(token):
+    r = cli.get("/api/integracoes", headers=h(token)).json()["mercado_livre"]
+    assert r["configurado"] is False and r["conectado"] is False
+    assert cli.post("/api/integracoes/ml/link", headers=h(token)).status_code == 503
+    assert cli.post("/api/integracoes/ml/buscar", headers=h(token),
+                    json={"inicio": "2026-11-01", "fim": "2026-11-30"}).status_code == 503
+
+
+def test_integracoes_configurado(token, monkeypatch):
+    monkeypatch.setenv("ML_APP_ID", "123")
+    monkeypatch.setenv("ML_CLIENT_SECRET", "segredo")
+    monkeypatch.setenv("ML_REDIRECT_URI", "https://painel.exemplo.com/integracoes")
+    r = cli.get("/api/integracoes", headers=h(token)).json()["mercado_livre"]
+    assert r["configurado"] is True and r["redirect_uri"].endswith("/integracoes")
+    url = cli.post("/api/integracoes/ml/link", headers=h(token)).json()["url"]
+    assert url.startswith("https://auth.mercadolivre.com.br/") and "code_challenge=" in url and "client_id=123" in url
+    # state errado é recusado sem falar com o Mercado Livre
+    r = cli.post("/api/integracoes/ml/concluir", headers=h(token), json={"code": "x", "state": "errado"})
+    assert r.status_code == 400
+    # sem conexão, a busca avisa
+    r = cli.post("/api/integracoes/ml/buscar", headers=h(token), json={"inicio": "2026-11-01", "fim": "2026-11-30"})
+    assert r.status_code == 409
+    r = cli.post("/api/integracoes/ml/buscar", headers=h(token), json={"inicio": "2026-01-01", "fim": "2026-11-30"})
+    assert r.status_code == 400

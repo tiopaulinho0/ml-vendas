@@ -47,3 +47,34 @@ def criar(path=None, conn=None):
     core.salvar_publicidade(conn, "2026-11", 60.0)
     core.salvar_imposto(conn, 6.0, "2026-10-01")
     return conn
+
+
+CABECALHO_ML = ["N.º de venda", "Data de venda", "Estado", "Unidades", "Receita por produtos (BRL)",
+                "Tarifa de venda e impostos (BRL)", "Receita por envio (BRL)", "Tarifas de envio (BRL)",
+                "Cancelamentos e reembolsos (BRL)", "Total (BRL)", "SKU", "# de anúncio", "Título do anúncio",
+                "Variação", "Preço unitário de venda do anúncio (BRL)"]
+
+
+def planilha_ml(linhas):
+    """Bytes de um .xlsx no formato do relatório de vendas do Mercado Livre (com vendas inventadas).
+    linhas: listas na ordem de CABECALHO_ML."""
+    import io
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Relatório de vendas (exemplo)"])
+    ws.append([])
+    ws.append(CABECALHO_ML)
+    for r in linhas:
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+PLANILHA_DEZEMBRO = [
+    ["9001", "2 de dezembro de 2026 10:30 hs.", "Entregue", "1", "50", "-7", "0", "-8", "", "35", "CANECA",
+     "MLB900", "Caneca (exemplo)", "", "50"],
+    ["9002", "3 de dezembro de 2026 15:05 hs.", "Entregue", "2", "100", "-14", "0", "-8", "", "78", "CANECA",
+     "MLB900", "Caneca (exemplo)", "", "50"],
+]

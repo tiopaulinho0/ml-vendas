@@ -267,3 +267,144 @@ def simular(custo, margem, preco=None, **args):
     return limpo({"preco_minimo": p_min, "preco_equilibrio": p_zero, "preco": alvo,
                   "lucro": sim["lucro"] if sim else None, "margem": sim["margem"] if sim else None,
                   "composicao": [{"item": k, "valor": v} for k, v in sim["linhas"].items()] if sim else []})
+
+
+# ------------------------------------------------------------------ custos dos produtos
+def custos(conn, conta=1):
+    """Tela Custos: todos os produtos vendidos com o custo atual e os que têm vendas sem custo."""
+    d = Dados(conn, conta)
+    if d.v.empty:
+        return {"vazio": True, "sem_custo": [], "produtos": []}
+    fotos = _fotos(conn, d)
+    hist = core.historico_custos(conn)
+    atual = {}
+    if not hist.empty:
+        for sku, g in hist.groupby("sku"):  # já vem da mais nova para a mais antiga
+            atual[sku] = {"custo": g["custo"].iloc[0], "desde": g["vigencia_inicio"].iloc[0], "registros": len(g)}
+    v = d.v
+    ef = v[~v["cancelada"]]
+    g = v.groupby("sku").agg(primeira=("dia", "min"), ultima=("dia", "max"))
+    un = ef.groupby("sku")["unidades"].sum()
+    sem = core.skus_sem_custo(v).set_index("sku") if v["sem_custo"].any() else pd.DataFrame()
+    itens = []
+    for sku in g.sort_values("ultima", ascending=False).index:
+        a = atual.get(sku, {})
+        itens.append({"sku": sku, "nome": d.nomes.get(sku), "foto": fotos.get(sku), "custo": a.get("custo"),
+                      "desde": a.get("desde"), "registros": a.get("registros", 0),
+                      "primeira_venda": g.at[sku, "primeira"], "ultima_venda": g.at[sku, "ultima"],
+                      "unidades": un.get(sku, 0),
+                      "vendas_sem_custo": int(sem.at[sku, "vendas"]) if sku in sem.index else 0,
+                      "sem_custo_desde": sem.at[sku, "desde"] if sku in sem.index else None})
+    return limpo({"vazio": False, "produtos": itens,
+                  "sem_custo": [x for x in itens if x["vendas_sem_custo"]]})
+
+
+def custo_sku(conn, sku, conta=1):
+    """Histórico de custos de um SKU e as vendas efetivas por dia (o site calcula quantas vendas
+    um novo custo afeta, conforme a data escolhida)."""
+    d = Dados(conn, conta)
+    h = core.historico_custos(conn, sku)
+    v = d.v[(d.v["sku"] == sku) & ~d.v["cancelada"]] if not d.v.empty else d.v
+    dias = v.groupby("dia").size() if not v.empty else pd.Series(dtype=int)
+    return limpo({"sku": sku, "nome": d.nomes.get(sku),
+                  "historico": [{"id": int(r.id), "vigencia_inicio": r.vigencia_inicio, "custo": r.custo}
+                                for r in h.itertuples()],
+                  "vendas_por_dia": [{"dia": k, "vendas": int(n)} for k, n in dias.items()],
+                  "primeira_venda": d.v.loc[d.v["sku"] == sku, "dia"].min() if not d.v.empty else None})
+
+
+def skus_conhecidos(conn):
+    return set(conn.df("SELECT DISTINCT sku FROM vendas")["sku"])
+
+
+# ------------------------------------------------------------------ imposto e publicidade
+def impostos(conn, conta=1):
+    i = core.listar_impostos(conn)
+    p = conn.df("SELECT MIN(data) AS a FROM vendas")
+    primeira = p["a"].iloc[0] if not p.empty else None
+    return limpo({"itens": [{"id": int(r.id), "vigencia_inicio": r.vigencia_inicio, "aliquota": r.aliquota}
+                            for r in i.itertuples()],
+                  "primeira_venda": str(primeira)[:10] if primeira else None})
+
+
+def publicidade(conn, conta=1):
+    d = Dados(conn, conta)
+    p = d.pub
+    h = hoje()
+    meses = set(d.v["dia"].dt.strftime("%Y-%m")) if not d.v.empty else set()
+    for i in range(3):
+        m = (pd.Timestamp(h) - pd.DateOffset(months=i)).strftime("%Y-%m")
+        meses.add(m)
+    meses |= set(p["mes"]) if not p.empty else set()
+    por_mes = p.groupby("mes")["valor"].sum().sort_index(ascending=False) if not p.empty else pd.Series(dtype=float)
+    rec = d.v[~d.v["cancelada"]].assign(mes=lambda x: x["dia"].dt.strftime("%Y-%m")).groupby("mes")["receita"].sum() \
+        if not d.v.empty else pd.Series(dtype=float)
+    return limpo({
+        "itens": [{"id": int(r.id), "mes": r.mes, "sku": r.sku, "nome": d.nomes.get(r.sku) if r.sku else None,
+                   "valor": r.valor} for r in p.itertuples()],
+        "meses": sorted(meses, reverse=True),
+        "por_mes": [{"mes": m, "total": x, "receita": rec.get(m),
+                     "tacos": (x / rec[m] * 100) if m in rec.index and rec[m] else None} for m, x in por_mes.items()],
+        "skus": [{"sku": s, "nome": d.nomes.get(s)} for s in sorted(d.v["sku"].unique())] if not d.v.empty else []})
+
+
+# ------------------------------------------------------------------ vendas (lista)
+FILTROS_VENDAS = ("todas", "efetivas", "canceladas", "sem_custo")
+LIMITE_VENDAS = 3000
+
+
+def vendas(conn, inicio, fim, filtro="todas", skus=None, busca=None, conta=1):
+    """Vendas do período, uma linha por produto vendido, com os valores e o lucro de cada uma."""
+    d = Dados(conn, conta)
+    v = d.v
+    if v.empty:
+        return {"vazio": True, "linhas": [], "resumo": {}}
+    a, b = pd.Timestamp(inicio), pd.Timestamp(fim)
+    v = v[(v["dia"] >= a) & (v["dia"] <= b)]
+    if skus:
+        v = v[v["sku"].isin(skus)]
+    if busca:
+        t = str(busca).strip().lower()
+        v = v[v["venda"].astype(str).str.contains(t, regex=False)
+              | v["sku"].str.lower().str.contains(t, regex=False)
+              | v["titulo"].fillna("").str.lower().str.contains(t, regex=False)]
+    contagem = {"todas": len(v), "efetivas": int((~v["cancelada"]).sum()), "canceladas": int(v["cancelada"].sum()),
+                "sem_custo": int(v["sem_custo"].sum())}
+    if filtro == "efetivas":
+        v = v[~v["cancelada"]]
+    elif filtro == "canceladas":
+        v = v[v["cancelada"]]
+    elif filtro == "sem_custo":
+        v = v[v["sem_custo"]]
+    v = v.sort_values("data_dt", ascending=False)
+    ef = v[~v["cancelada"]]
+    resumo_ = {"linhas": len(v), "pedidos": v["venda"].nunique(), "unidades": int(ef["unidades"].sum()),
+               "receita": float(ef["receita"].sum()), "liquido": float(v["total"].sum()),
+               "lucro": float(v["lucro"].sum()), "sem_custo": int(v["sem_custo"].sum()),
+               "api": int((v["origem"].fillna("excel") == "api").sum())}
+    cortado = len(v) > LIMITE_VENDAS
+    v = v.head(LIMITE_VENDAS)
+    fotos = _fotos(conn, d)
+    linhas = [{
+        "data": r.data_dt.strftime("%Y-%m-%dT%H:%M"), "venda": str(r.venda), "pacote": r.pacote or None,
+        "sku": r.sku, "nome": d.nomes.get(r.sku) or r.titulo, "foto": fotos.get(r.sku), "unidades": r.unidades,
+        "estado": r.estado, "situacao": "cancelada" if r.cancelada else ("sem_custo" if r.sem_custo else "ok"),
+        "receita": r.receita, "tarifa": r.tarifa_venda, "frete": (r.frete_recebido or 0) + (r.tarifa_envio or 0),
+        "ajustes": r.ajustes, "liquido": r.total, "custo": None if r.sem_custo else r.custo_total,
+        "imposto": r.imposto, "lucro": r.lucro, "origem": r.origem or "excel"} for r in v.itertuples()]
+    return limpo({"vazio": False, "periodo": {"inicio": a, "fim": b}, "filtro": filtro, "contagem": contagem,
+                  "resumo": resumo_, "cortado": cortado, "linhas": linhas})
+
+
+def previa_importacao(conn, df):
+    """O que a planilha vai fazer no banco, sem gravar nada."""
+    ex = conn.df("SELECT venda, sku FROM vendas")
+    existentes = set(zip(ex["venda"].astype(str), ex["sku"]))
+    pares = list(zip(df["venda"].astype(str), df["sku"]))
+    atualizadas = sum(p in existentes for p in pares)
+    skus_novos = sorted(set(df["sku"]) - set(ex["sku"]))
+    datas = df["data"].astype(str)
+    return limpo({"linhas": len(df), "pedidos": df["venda"].nunique(), "em_pacotes": int(df["pacote"].notna().sum()),
+                  "canceladas": int(df["cancelada"].sum()), "inicio": datas.min()[:10], "fim": datas.max()[:10],
+                  "novas": len(df) - atualizadas, "atualizadas": atualizadas,
+                  "receita": float(df.loc[df["cancelada"] == 0, "receita"].sum()), "skus_novos": skus_novos})

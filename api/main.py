@@ -10,6 +10,10 @@ Variáveis de ambiente:
     APP_USUARIOS       usuários, no formato  paulo:senha1,maria:senha2
     FRONTEND_ORIGINS   endereços do site que podem chamar a API, separados por vírgula
                        (ex.: https://painel.vercel.app,http://localhost:3000)
+    ML_APP_ID, ML_CLIENT_SECRET, ML_REDIRECT_URI
+                       aplicação do Mercado Livre (tela Integrações). ML_REDIRECT_URI é o endereço
+                       da tela no site, ex.: https://painel.vercel.app/integracoes, e precisa estar
+                       cadastrado nas URLs de redirecionamento da aplicação no DevCenter.
 
 Pronto para várias contas: o login devolve um token com a conta da pessoa (hoje sempre 1) e todas
 as rotas recebem essa conta. Quando o banco tiver conta_id, o filtro entra em servicos.py.
@@ -24,9 +28,12 @@ import sys
 import time
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from datetime import date, timedelta
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from typing import List
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, RAIZ)
@@ -44,7 +51,7 @@ if not SECRET_KEY:
 app = FastAPI(title="DUO Painel API", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 origens = [o.strip() for o in os.environ.get("FRONTEND_ORIGINS", "http://localhost:3000").split(",") if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origens, allow_credentials=False,
-                   allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["Authorization", "Content-Type"])
 
 
 # ------------------------------------------------------------------ banco
@@ -230,3 +237,230 @@ def rota_simular(d: Simulacao, u=Depends(usuario)):
     a = d.model_dump() if hasattr(d, "model_dump") else d.dict()
     custo, margem, preco = a.pop("custo"), a.pop("margem"), a.pop("preco")
     return sv.simular(custo, margem, preco, **a)
+
+
+# ------------------------------------------------------------------ custos dos produtos
+def _sku_valido(conn, sku):
+    if sku not in sv.skus_conhecidos(conn):
+        raise HTTPException(404, f"Produto {sku} não encontrado nas vendas.")
+
+
+@app.get("/api/custos")
+def rota_custos(u=Depends(usuario), conn=Depends(banco)):
+    return sv.custos(conn, conta=u["conta"])
+
+
+@app.get("/api/custos/sku")
+def rota_custo_sku(sku: str, u=Depends(usuario), conn=Depends(banco)):
+    _sku_valido(conn, sku)
+    return sv.custo_sku(conn, sku, conta=u["conta"])
+
+
+class NovoCusto(BaseModel):
+    sku: str = Field(min_length=1, max_length=120)
+    custo: float = Field(gt=0, lt=1_000_000)
+    vigencia: date
+    substituir: bool = False  # True: apaga o histórico do SKU e deixa só este custo
+
+
+@app.post("/api/custos")
+def rota_salvar_custo(d: NovoCusto, u=Depends(usuario), conn=Depends(banco)):
+    _sku_valido(conn, d.sku)
+    if d.substituir:
+        core.substituir_historico(conn, d.sku, d.custo, d.vigencia)
+    else:
+        core.salvar_custo(conn, d.sku, d.custo, d.vigencia)
+    return {"ok": True}
+
+
+class LoteCustos(BaseModel):
+    itens: List[NovoCusto] = Field(min_length=1, max_length=500)
+
+
+@app.post("/api/custos/lote")
+def rota_salvar_custos(d: LoteCustos, u=Depends(usuario), conn=Depends(banco)):
+    conhecidos = sv.skus_conhecidos(conn)
+    faltam = [x.sku for x in d.itens if x.sku not in conhecidos]
+    if faltam:
+        raise HTTPException(404, f"Produtos não encontrados: {', '.join(faltam[:5])}")
+    for x in d.itens:
+        core.salvar_custo(conn, x.sku, x.custo, x.vigencia)
+    return {"ok": True, "salvos": len(d.itens)}
+
+
+@app.delete("/api/custos/{custo_id}")
+def rota_apagar_custo(custo_id: int, u=Depends(usuario), conn=Depends(banco)):
+    core.apagar_custo(conn, custo_id)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ imposto
+@app.get("/api/impostos")
+def rota_impostos(u=Depends(usuario), conn=Depends(banco)):
+    return sv.impostos(conn, conta=u["conta"])
+
+
+class NovoImposto(BaseModel):
+    aliquota: float = Field(ge=0, le=50)
+    vigencia: date
+
+
+@app.post("/api/impostos")
+def rota_salvar_imposto(d: NovoImposto, u=Depends(usuario), conn=Depends(banco)):
+    core.salvar_imposto(conn, d.aliquota, d.vigencia)
+    return {"ok": True}
+
+
+@app.delete("/api/impostos/{imposto_id}")
+def rota_apagar_imposto(imposto_id: int, u=Depends(usuario), conn=Depends(banco)):
+    core.apagar_imposto(conn, imposto_id)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ publicidade
+@app.get("/api/publicidade")
+def rota_publicidade(u=Depends(usuario), conn=Depends(banco)):
+    return sv.publicidade(conn, conta=u["conta"])
+
+
+class NovaPublicidade(BaseModel):
+    mes: str = Field(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")
+    sku: str = Field("", max_length=120)  # vazio = conta inteira
+    valor: float = Field(gt=0, lt=10_000_000)
+
+
+@app.post("/api/publicidade")
+def rota_salvar_publicidade(d: NovaPublicidade, u=Depends(usuario), conn=Depends(banco)):
+    if d.sku:
+        _sku_valido(conn, d.sku)
+    core.salvar_publicidade(conn, d.mes, d.valor, d.sku)
+    return {"ok": True}
+
+
+@app.delete("/api/publicidade/{pub_id}")
+def rota_apagar_publicidade(pub_id: int, u=Depends(usuario), conn=Depends(banco)):
+    core.apagar_publicidade(conn, pub_id)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ vendas
+@app.get("/api/vendas")
+def rota_vendas(inicio: Optional[str] = None, fim: Optional[str] = None, atalho: Optional[str] = None,
+                filtro: str = Query("todas", pattern="^(todas|efetivas|canceladas|sem_custo)$"),
+                skus: Optional[str] = None, busca: Optional[str] = Query(None, max_length=80),
+                u=Depends(usuario), conn=Depends(banco)):
+    a, b = _intervalo(conn, inicio, fim, atalho)
+    return sv.vendas(conn, a, b, filtro, _skus(skus), busca, conta=u["conta"])
+
+
+TAMANHO_MAX_PLANILHA = 20 * 1024 * 1024
+
+
+@app.post("/api/vendas/importar")
+async def rota_importar(request: Request, confirmar: bool = False, u=Depends(usuario), conn=Depends(banco)):
+    """Recebe a planilha de vendas do Mercado Livre (.xlsx) no corpo da requisição.
+    Sem 'confirmar', só mostra o que vai acontecer; com confirmar=true, grava."""
+    import io
+    corpo = await request.body()
+    if not corpo:
+        raise HTTPException(400, "Envie a planilha .xlsx.")
+    if len(corpo) > TAMANHO_MAX_PLANILHA:
+        raise HTTPException(413, "Planilha grande demais (máximo de 20 MB).")
+    if not corpo.startswith(b"PK"):
+        raise HTTPException(400, "O arquivo não é uma planilha .xlsx. Baixe o relatório de vendas em Excel no Mercado Livre.")
+    try:
+        df = core.ler_planilha(io.BytesIO(corpo))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception:
+        raise HTTPException(400, "Não consegui ler a planilha. Confira se é o relatório de vendas do Mercado Livre em Excel.")
+    previa = sv.previa_importacao(conn, df)
+    if not confirmar:
+        return {"gravado": False, **previa}
+    novas, atualizadas = core.importar(conn, df)
+    return {"gravado": True, **previa, "novas": novas, "atualizadas": atualizadas}
+
+
+# ------------------------------------------------------------------ integração com o Mercado Livre
+def _cfg_ml():
+    cfg = {"app_id": os.environ.get("ML_APP_ID", "").strip(),
+           "client_secret": os.environ.get("ML_CLIENT_SECRET", "").strip(),
+           "redirect_uri": os.environ.get("ML_REDIRECT_URI", "").strip()}
+    return cfg if all(cfg.values()) else None
+
+
+def _exigir_cfg():
+    cfg = _cfg_ml()
+    if not cfg:
+        raise HTTPException(503, "O servidor ainda não tem os dados da aplicação do Mercado Livre "
+                                 "(ML_APP_ID, ML_CLIENT_SECRET e ML_REDIRECT_URI).")
+    return cfg
+
+
+@app.get("/api/integracoes")
+def rota_integracoes(u=Depends(usuario), conn=Depends(banco)):
+    import ml_api
+    cfg = _cfg_ml()
+    conectado = bool(ml_api.tokens(conn))
+    conta_ml = ml_api.conta_salva(conn, cfg) if conectado else None
+    return sv.limpo({"mercado_livre": {
+        "configurado": bool(cfg), "conectado": conectado, "conta": conta_ml,
+        "redirect_uri": cfg["redirect_uri"] if cfg else None,
+        "ultima_busca": core.ler_config(conn, "ml_ultima_sincronizacao"),
+        "ultimo_resultado": core.ler_config(conn, "ml_ultimo_resultado")}})
+
+
+@app.post("/api/integracoes/ml/link")
+def rota_ml_link(u=Depends(usuario), conn=Depends(banco)):
+    import ml_api
+    return {"url": ml_api.link_autorizacao(conn, _exigir_cfg())}
+
+
+class RetornoML(BaseModel):
+    code: str = Field(min_length=1, max_length=500)
+    state: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/api/integracoes/ml/concluir")
+def rota_ml_concluir(d: RetornoML, u=Depends(usuario), conn=Depends(banco)):
+    import ml_api
+    cfg = _exigir_cfg()
+    try:
+        ml_api.concluir_autorizacao(conn, cfg, d.code, d.state)
+    except ml_api.ErroML as e:
+        raise HTTPException(400, str(e))
+    return sv.limpo({"ok": True, "conta": ml_api.conta_salva(conn)})
+
+
+class Busca(BaseModel):
+    inicio: date
+    fim: date
+
+
+MAX_DIAS_BUSCA = 92
+
+
+@app.post("/api/integracoes/ml/buscar")
+def rota_ml_buscar(d: Busca, u=Depends(usuario), conn=Depends(banco)):
+    import ml_api
+    cfg = _exigir_cfg()
+    if d.fim < d.inicio:
+        raise HTTPException(400, "A data final é antes da inicial.")
+    if d.fim > sv.hoje() + timedelta(days=1):
+        raise HTTPException(400, "A data final não pode ser no futuro.")
+    if (d.fim - d.inicio).days > MAX_DIAS_BUSCA:
+        raise HTTPException(400, f"Busque no máximo {MAX_DIAS_BUSCA} dias de cada vez.")
+    if not ml_api.tokens(conn):
+        raise HTTPException(409, "O painel não está conectado ao Mercado Livre.")
+    try:
+        r = ml_api.sincronizar(conn, cfg, d.inicio, d.fim, rotulo="(pelo site)")
+    except ml_api.ErroML as e:
+        raise HTTPException(502, str(e))
+    return sv.limpo(r)
+
+
+@app.post("/api/integracoes/ml/desconectar")
+def rota_ml_desconectar(u=Depends(usuario), conn=Depends(banco)):
+    import ml_api
+    ml_api.desconectar(conn)
+    return {"ok": True}
