@@ -59,7 +59,7 @@ await page.screenshot({ path: `${OUT}/4-produtos-vendidos.png`, fullPage: true }
 await page.getByRole("link", { name: /Calculadora/ }).first().click();
 await page.getByRole("heading", { name: "Calculadora de preço" }).waitFor();
 await esperarDados(page);
-await page.getByLabel("Produto").selectOption({ index: 1 });
+await page.locator("select").first().selectOption({ index: 1 });
 await esperarDados(page);
 await page.screenshot({ path: `${OUT}/5-calculadora.png`, fullPage: true });
 
