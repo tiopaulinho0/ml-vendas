@@ -107,7 +107,7 @@ export default function Calculadora() {
           </div>
           {base?.historico ? (
             <div className="alerta medio" style={{ fontSize: 12 }}>
-              <div>A <b>tarifa de venda</b> foi preenchida com a média real deste produto e <b>já inclui o custo fixo do Mercado Livre</b>
+              <div>A <b>tarifa de venda</b> foi preenchida com a média real deste produto e <b>já inclui o custo fixo do Mercado Livre</b>{" "}
                 (cobrado em itens abaixo de R$ 79). Deixe o campo &quot;Custo fixo do ML&quot; em zero para não contar duas vezes.</div>
             </div>
           ) : null}
