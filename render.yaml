@@ -1,0 +1,23 @@
+# Configuração do servidor do painel novo no Render (render.com).
+# No Render: New → Blueprint → escolha este repositório. Os valores marcados com sync: false
+# são pedidos na tela do Render (nunca ficam no GitHub).
+services:
+  - type: web
+    name: duo-painel-api
+    runtime: python
+    plan: free
+    region: virginia            # perto do banco no Neon (US East)
+    buildCommand: pip install -r api/requirements.txt
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/saude
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true     # o Render cria uma chave aleatória
+      - key: APP_USUARIOS
+        sync: false
+      - key: FRONTEND_ORIGINS
+        sync: false

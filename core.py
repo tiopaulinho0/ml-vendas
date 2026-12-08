@@ -546,7 +546,7 @@ COLS_REL = ["vendas", "unidades", "preco_medio", "receita", "tarifa_venda", "fre
 _SOMAVEIS = [c for c in COLS_REL if c not in ("preco_medio", "margem", "tacos")]
 
 
-def relatorio(v, freq="Mensal", por_produto=False, pub=None):
+def relatorio(v, freq="Mensal", por_produto=False, pub=None, com_inicio=False):
     """Uma linha por período (e por SKU, se pedido). Ordem: período mais recente primeiro.
 
     receita..liquido = só vendas efetivas (liquido = o que o ML repassa);
@@ -603,8 +603,12 @@ def relatorio(v, freq="Mensal", por_produto=False, pub=None):
     g["tacos"] = np.where(g["receita"] > 0, g["publicidade"] / g["receita"].where(g["receita"] > 0, 1) * 100, np.nan)
     g = g.sort_values(chaves, ascending=[False] + [True] * por_produto).drop(columns="_rec_ok")
     g.insert(0, "periodo", g["_p"].map(lambda p: _rotulo(p, freq)))
+    extra = []
+    if com_inicio:  # data de início do período (AAAA-MM-DD), para gráficos e para a API
+        g["inicio"] = g["_p"].dt.strftime("%Y-%m-%d")
+        extra = ["inicio"]
     g = g.drop(columns="_p")
-    return g[["periodo"] + (["sku"] if por_produto else []) + COLS_REL].round(2).reset_index(drop=True)
+    return g[["periodo"] + extra + (["sku"] if por_produto else []) + COLS_REL].round(2).reset_index(drop=True)
 
 
 def linha_total(rel, por_produto=False):

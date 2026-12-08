@@ -1,0 +1,8 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.5
+pandas>=2.0
+numpy
+openpyxl
+psycopg2-binary
+requests
