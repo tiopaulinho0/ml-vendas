@@ -1,7 +1,6 @@
-# Site do painel novo (Next.js)
+# Site do painel (Next.js)
 
-As telas do painel novo. Os números vêm do servidor da pasta `api/` (FastAPI), que usa os mesmos
-cálculos do painel atual.
+As telas do painel. Os números vêm do servidor da pasta `api/` (FastAPI), que usa os cálculos do `core.py`.
 
 ## Telas
 
@@ -10,7 +9,9 @@ cálculos do painel atual.
   "para onde foi o dinheiro", produtos que mais deram lucro e alertas.
 - **Produtos** (`/produtos`): ranking por lucro, margem, unidades ou receita, com curva ABC e fotos.
 - **Calculadora de preço** (`/calculadora`): preço mínimo e simulação, com o histórico real do SKU.
-- **Custos, Vendas, Integrações**: por enquanto levam ao painel atual (próxima etapa).
+- **Custos e impostos** (`/custos`): custo de cada produto com histórico, publicidade por mês e alíquota.
+- **Vendas** (`/vendas`): lista com filtros, busca, CSV e importação do Excel do Mercado Livre.
+- **Integrações** (`/integracoes`): conexão com o Mercado Livre e busca de vendas na hora.
 
 O período escolhido vale para todas as telas e fica guardado no navegador.
 
