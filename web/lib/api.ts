@@ -82,7 +82,47 @@ export const api = {
   ranking: (p: { inicio: string; fim: string; criterio: string }) => pedir<Ranking>(`/api/ranking?${qs(p)}`),
   produtos: () => pedir<Produto[]>("/api/produtos"),
   calculadoraBase: (sku?: string) => pedir<CalcBase>(`/api/calculadora/base?${qs({ sku })}`),
+
+  // custos, imposto e publicidade
+  custos: () => pedir<Custos>("/api/custos"),
+  custoSku: (sku: string) => pedir<CustoSku>(`/api/custos/sku?${qs({ sku })}`),
+  salvarCusto: (d: { sku: string; custo: number; vigencia: string; substituir?: boolean }) =>
+    pedir<Ok>("/api/custos", { method: "POST", body: JSON.stringify(d) }),
+  salvarCustos: (itens: { sku: string; custo: number; vigencia: string }[]) =>
+    pedir<Ok>("/api/custos/lote", { method: "POST", body: JSON.stringify({ itens }) }),
+  apagarCusto: (id: number) => pedir<Ok>(`/api/custos/${id}`, { method: "DELETE" }),
+  impostos: () => pedir<Impostos>("/api/impostos"),
+  salvarImposto: (d: { aliquota: number; vigencia: string }) =>
+    pedir<Ok>("/api/impostos", { method: "POST", body: JSON.stringify(d) }),
+  apagarImposto: (id: number) => pedir<Ok>(`/api/impostos/${id}`, { method: "DELETE" }),
+  publicidade: () => pedir<Publicidade>("/api/publicidade"),
+  salvarPublicidade: (d: { mes: string; sku: string; valor: number }) =>
+    pedir<Ok>("/api/publicidade", { method: "POST", body: JSON.stringify(d) }),
+  apagarPublicidade: (id: number) => pedir<Ok>(`/api/publicidade/${id}`, { method: "DELETE" }),
+
+  // vendas
+  vendas: (p: { inicio: string; fim: string; filtro: string; busca?: string }) => pedir<Vendas>(`/api/vendas?${qs(p)}`),
+  importar: (arquivo: Blob, confirmar: boolean) =>
+    pedir<Importacao>(`/api/vendas/importar?${qs({ confirmar: confirmar ? "true" : "" })}`, {
+      method: "POST",
+      body: arquivo,
+      headers: { "Content-Type": "application/octet-stream" },
+    }),
+
+  // integrações
+  integracoes: () => pedir<Integracoes>("/api/integracoes"),
+  mlLink: () => pedir<{ url: string }>("/api/integracoes/ml/link", { method: "POST" }),
+  mlConcluir: (code: string, state: string) =>
+    pedir<{ ok: boolean; conta: ContaML | null }>("/api/integracoes/ml/concluir", { method: "POST", body: JSON.stringify({ code, state }) }),
+  mlBuscar: (inicio: string, fim: string) =>
+    pedir<ResultadoBusca>("/api/integracoes/ml/buscar", { method: "POST", body: JSON.stringify({ inicio, fim }) }),
+  mlDesconectar: () => pedir<Ok>("/api/integracoes/ml/desconectar", { method: "POST" }),
 };
+
+/** Avisa o menu (selo de produtos sem custo, conta conectada) que algo mudou. */
+export function avisarMudanca() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("duo:mudou"));
+}
 
 // ------------------------------------------------------------------ tipos das respostas
 export type Eu = {
@@ -152,3 +192,97 @@ export type CalcBase = {
     ate: string;
   } | null;
 };
+
+export type Ok = { ok: boolean };
+
+export type ProdutoCusto = {
+  sku: string;
+  nome: string | null;
+  foto: string | null;
+  custo: number | null;
+  desde: string | null;
+  registros: number;
+  primeira_venda: string;
+  ultima_venda: string;
+  unidades: number;
+  vendas_sem_custo: number;
+  sem_custo_desde: string | null;
+};
+
+export type Custos = { vazio: boolean; produtos: ProdutoCusto[]; sem_custo: ProdutoCusto[] };
+
+export type CustoSku = {
+  sku: string;
+  nome: string | null;
+  historico: { id: number; vigencia_inicio: string; custo: number }[];
+  vendas_por_dia: { dia: string; vendas: number }[];
+  primeira_venda: string | null;
+};
+
+export type Impostos = { itens: { id: number; vigencia_inicio: string; aliquota: number }[]; primeira_venda: string | null };
+
+export type Publicidade = {
+  itens: { id: number; mes: string; sku: string; nome: string | null; valor: number }[];
+  meses: string[];
+  por_mes: { mes: string; total: number; receita: number | null; tacos: number | null }[];
+  skus: { sku: string; nome: string | null }[];
+};
+
+export type LinhaVenda = {
+  data: string;
+  venda: string;
+  pacote: string | null;
+  sku: string;
+  nome: string | null;
+  foto: string | null;
+  unidades: number;
+  estado: string | null;
+  situacao: "ok" | "cancelada" | "sem_custo";
+  receita: number;
+  tarifa: number;
+  frete: number;
+  ajustes: number;
+  liquido: number;
+  custo: number | null;
+  imposto: number;
+  lucro: number | null;
+  origem: "excel" | "api";
+};
+
+export type Vendas = {
+  vazio: boolean;
+  filtro?: string;
+  contagem?: { todas: number; efetivas: number; canceladas: number; sem_custo: number };
+  resumo: { linhas?: number; pedidos?: number; unidades?: number; receita?: number; liquido?: number; lucro?: number; sem_custo?: number; api?: number };
+  cortado?: boolean;
+  linhas: LinhaVenda[];
+};
+
+export type Importacao = {
+  gravado: boolean;
+  linhas: number;
+  pedidos: number;
+  em_pacotes: number;
+  canceladas: number;
+  inicio: string;
+  fim: string;
+  novas: number;
+  atualizadas: number;
+  receita: number;
+  skus_novos: string[];
+};
+
+export type ContaML = { id: number; apelido: string };
+
+export type Integracoes = {
+  mercado_livre: {
+    configurado: boolean;
+    conectado: boolean;
+    conta: ContaML | null;
+    redirect_uri: string | null;
+    ultima_busca: string | null;
+    ultimo_resultado: string | null;
+  };
+};
+
+export type ResultadoBusca = { pedidos: number; novas: number; canceladas: number; sem_frete: number };

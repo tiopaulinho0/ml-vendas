@@ -53,7 +53,8 @@ jobs:
           mkdir -p /tmp/e2e && cp web/e2e/fotos.mjs /tmp/e2e/ && cd /tmp/e2e
           npm init -y > /dev/null && npm install --no-audit --no-fund playwright@1.49.1
           npx playwright install --with-deps chromium
-          FOTOS_DIR=$GITHUB_WORKSPACE/fotos node fotos.mjs
+          python -c "import sys; sys.path[:0]=['$GITHUB_WORKSPACE/api/tests']; import dados_teste as d; open('/tmp/e2e/planilha.xlsx','wb').write(d.planilha_ml(d.PLANILHA_DEZEMBRO))"
+          PLANILHA=/tmp/e2e/planilha.xlsx FOTOS_DIR=$GITHUB_WORKSPACE/fotos node fotos.mjs
 
       - name: Guardar as fotos
         if: always()

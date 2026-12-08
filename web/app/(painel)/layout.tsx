@@ -18,8 +18,13 @@ export default function LayoutPainel({ children }: { children: ReactNode }) {
       return;
     }
     setPronto(true);
-    api.eu().then(setEu).catch(() => {});
-    api.produtos().then((ps) => setSemCusto(ps.filter((p) => p.custo === null).length)).catch(() => {});
+    const carregar = () => {
+      api.eu().then(setEu).catch(() => {});
+      api.custos().then((c) => setSemCusto(c.sem_custo.length)).catch(() => {});
+    };
+    carregar();
+    window.addEventListener("duo:mudou", carregar);
+    return () => window.removeEventListener("duo:mudou", carregar);
   }, [router]);
 
   if (!pronto) return null;
