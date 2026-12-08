@@ -1,13 +1,10 @@
 """Integração com a API do Mercado Livre: autorização (OAuth), tokens e busca de pedidos.
 
-Configuração nos Secrets do Streamlit (ou .streamlit/secrets.toml):
+Configuração por variáveis de ambiente (servidor no Render e busca diária no GitHub Actions):
+ML_APP_ID, ML_CLIENT_SECRET e ML_REDIRECT_URI (o endereço da tela Integrações do site, idêntico ao
+cadastrado no DevCenter). As funções recebem isso como cfg = {"app_id", "client_secret", "redirect_uri"}.
 
-    [mercadolivre]
-    app_id = "1234567890"
-    client_secret = "o client secret da aplicação"
-    redirect_uri = "https://seu-painel.streamlit.app"   # idêntico ao cadastrado no DevCenter
-
-Os tokens ficam na tabela 'config' do banco. O access token dura 6 horas e é renovado
+Os tokens ficam na tabela 'config' do banco, separados por conta. O access token dura 6 horas e é renovado
 sozinho com o refresh token (que o ML troca a cada renovação).
 
 Valores vindos da API são ESTIMATIVAS: receita = preço × unidades; tarifa = sale_fee × unidades;
@@ -50,7 +47,7 @@ class ErroML(Exception):
 # --------------------------------------------------------------------------- autorização
 def link_autorizacao(conn, cfg):
     """Gera o link 'Conectar com o Mercado Livre'. O 'state' fica no banco para conferir na volta
-    (a volta abre uma sessão nova do Streamlit, então não dá para guardar na sessão)."""
+    (a volta do Mercado Livre é uma nova visita ao site, então não dá para guardar na memória)."""
     state = _secrets.token_urlsafe(24)
     # PKCE: um segredo (verifier) fica guardado aqui; o ML recebe só o hash dele (challenge)
     verifier = _secrets.token_urlsafe(64)

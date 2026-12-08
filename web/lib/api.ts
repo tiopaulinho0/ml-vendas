@@ -1,7 +1,6 @@
 // Comunicação com o servidor do painel (pasta api/ do repositório).
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
-export const PAINEL_ANTIGO = process.env.NEXT_PUBLIC_PAINEL_ANTIGO || "";
 
 const CHAVE = "duo_sessao";
 

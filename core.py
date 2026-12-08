@@ -257,7 +257,7 @@ VERSAO_TABELAS = 5  # aumente sempre que mudar _schema / criar_tabelas
 
 def garantir_tabelas(conn):
     """Cria/atualiza as tabelas se esta conexão ainda não fez isso nesta versão do código.
-    Necessário porque o Streamlit reaproveita a conexão entre atualizações do app."""
+    Necessário quando uma conexão é reaproveitada entre versões do código."""
     if getattr(conn, "versao_tabelas", None) != VERSAO_TABELAS:
         conn.criar_tabelas()
         conn.versao_tabelas = VERSAO_TABELAS

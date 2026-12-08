@@ -22,7 +22,6 @@ O período escolhido vale para todas as telas e fica guardado no navegador.
 3. Em **Root Directory**, escolha **`web`**. O framework é detectado sozinho (Next.js).
 4. Em **Environment Variables**, crie:
    - `NEXT_PUBLIC_API_URL` = o endereço do servidor no Render;
-   - `NEXT_PUBLIC_PAINEL_ANTIGO` = o endereço do painel atual no Streamlit.
 5. Clique em **Deploy**. A Vercel dá um endereço como `https://ml-vendas.vercel.app`.
 6. Volte ao Render e coloque esse endereço em `FRONTEND_ORIGINS` do servidor
    (sem isso o servidor recusa os pedidos do site).

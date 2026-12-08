@@ -35,7 +35,6 @@ jobs:
         working-directory: web
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8000
-          NEXT_PUBLIC_PAINEL_ANTIGO: https://exemplo.streamlit.app
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
           npm install --no-audit --no-fund

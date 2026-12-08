@@ -37,10 +37,13 @@ No plano gratuito o servidor "dorme" depois de um tempo sem uso e leva alguns se
 
 ## Várias contas
 
-O login já carrega a conta da pessoa (hoje sempre 1). O script `migracao_contas.sql` separa os dados
-por conta, mas **só deve ser aplicado no dia da troca**: depois dele o painel atual (Streamlit) e a
-busca automática param de gravar vendas. O teste `tests/test_migracao.py` comprova num Postgres real
-que ele não perde dados e pode rodar duas vezes.
+Os dados ficam separados por conta (coluna `conta_id` em todas as tabelas; a DUO Utilidades é a conta 1).
+O login carrega a conta da pessoa e a conexão de cada requisição fica presa a ela. Bancos criados antes
+disso são migrados sozinhos na primeira conexão, numa transação só, depois de copiar cada tabela para
+`backup_antes_contas_<tabela>`. Essas cópias podem ser apagadas no Neon quando quiser.
+
+Para a tela Integrações conectar e buscar vendas, defina também `ML_APP_ID`, `ML_CLIENT_SECRET` e
+`ML_REDIRECT_URI` (= endereço do site + `/integracoes`, cadastrado no DevCenter do Mercado Livre).
 
 ## Testes
 

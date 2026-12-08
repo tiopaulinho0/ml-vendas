@@ -2,10 +2,9 @@
 
 Cada função recebe a conexão do banco e devolve dicionários/listas só com tipos simples
 (str, int, float, None, listas e dicionários), prontos para virar JSON. Nada aqui depende
-de Streamlit nem de FastAPI, então dá para testar com pandas puro.
+do FastAPI, então dá para testar com pandas puro.
 
-Preparado para várias contas: toda função recebe `conta` (hoje sempre 1). Quando o banco ganhar
-a coluna conta_id (ver api/migracao_contas.sql), é aqui que o filtro por conta entra.
+Separado por conta: a conexão (conn.conta) já filtra tudo pela conta de quem fez login.
 """
 import math
 import os
