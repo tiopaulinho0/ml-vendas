@@ -1,0 +1,68 @@
+# Compila o site novo (pasta web/) e fotografa as telas com dados inventados.
+# As fotos ficam em Actions → a execução → "Artifacts" → fotos-das-telas.
+name: "Site: compilar e fotografar"
+
+on:
+  push:
+    paths: ["web/**", "api/**", "core.py", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Servidor com dados de demonstração
+        run: |
+          pip install -q -r api/requirements.txt
+          python api/tests/dados_demo.py /tmp/demo.db
+          SQLITE_PATH=/tmp/demo.db SECRET_KEY=teste APP_USUARIOS=demo:demo123 FRONTEND_ORIGINS=http://localhost:3000 \
+            nohup uvicorn api.main:app --port 8000 > /tmp/api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8000/api/saude && break; sleep 1; done
+
+      - name: Compilar o site
+        working-directory: web
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NEXT_PUBLIC_PAINEL_ANTIGO: https://exemplo.streamlit.app
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm install --no-audit --no-fund
+          npx tsc --noEmit
+          npm run build
+
+      - name: Subir o site
+        working-directory: web
+        run: |
+          nohup npm start -- -p 3000 > /tmp/web.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/login > /dev/null && break; sleep 1; done
+
+      - name: Fotografar as telas
+        run: |
+          mkdir -p /tmp/e2e && cp web/e2e/fotos.mjs /tmp/e2e/ && cd /tmp/e2e
+          npm init -y > /dev/null && npm install --no-audit --no-fund playwright@1.49.1
+          npx playwright install --with-deps chromium
+          FOTOS_DIR=$GITHUB_WORKSPACE/fotos node fotos.mjs
+
+      - name: Guardar as fotos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fotos-das-telas
+          path: fotos/
+          if-no-files-found: ignore
+
+      - name: Logs
+        if: failure()
+        run: tail -n 60 /tmp/api.log /tmp/web.log || true

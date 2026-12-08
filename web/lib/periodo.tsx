@@ -1,0 +1,60 @@
+"use client";
+// Período escolhido, o mesmo em todas as telas (fica salvo no navegador).
+
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+
+export type Atalho = "7d" | "30d" | "mes" | "mes_passado" | "personalizado";
+export type Periodo = { atalho: Atalho; inicio: string; fim: string };
+
+export const ATALHOS: { id: Atalho; nome: string }[] = [
+  { id: "7d", nome: "7 dias" },
+  { id: "30d", nome: "30 dias" },
+  { id: "mes", nome: "Este mês" },
+  { id: "mes_passado", nome: "Mês passado" },
+];
+
+const iso = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+export function intervalo(a: Atalho): { inicio: string; fim: string } {
+  const h = new Date();
+  h.setHours(12, 0, 0, 0);
+  const menos = (n: number) => new Date(h.getTime() - n * 86400000);
+  if (a === "7d") return { inicio: iso(menos(6)), fim: iso(h) };
+  if (a === "mes") return { inicio: iso(new Date(h.getFullYear(), h.getMonth(), 1)), fim: iso(h) };
+  if (a === "mes_passado") {
+    const fim = new Date(h.getFullYear(), h.getMonth(), 0);
+    return { inicio: iso(new Date(fim.getFullYear(), fim.getMonth(), 1)), fim: iso(fim) };
+  }
+  return { inicio: iso(menos(29)), fim: iso(h) };
+}
+
+const CHAVE = "duo_periodo";
+const padrao = (): Periodo => ({ atalho: "30d", ...intervalo("30d") });
+
+const Ctx = createContext<{ periodo: Periodo; mudar: (p: Periodo) => void }>({ periodo: padrao(), mudar: () => {} });
+
+export function PeriodoProvider({ children }: { children: ReactNode }) {
+  const [periodo, setPeriodo] = useState<Periodo>(padrao);
+
+  useEffect(() => {
+    try {
+      const s = JSON.parse(window.localStorage.getItem(CHAVE) || "null") as Periodo | null;
+      if (s && s.atalho) {
+        // atalhos são recalculados (ex.: "Este mês" vira o mês atual quando o mês muda)
+        setPeriodo(s.atalho === "personalizado" ? s : { atalho: s.atalho, ...intervalo(s.atalho) });
+      }
+    } catch {}
+  }, []);
+
+  const mudar = (p: Periodo) => {
+    setPeriodo(p);
+    try {
+      window.localStorage.setItem(CHAVE, JSON.stringify(p));
+    } catch {}
+  };
+
+  return <Ctx.Provider value={{ periodo, mudar }}>{children}</Ctx.Provider>;
+}
+
+export const usePeriodo = () => useContext(Ctx);
