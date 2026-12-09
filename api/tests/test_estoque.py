@@ -93,7 +93,7 @@ def conn(monkeypatch, tmp_path):
 def _pedido(oid, item, qtd=1, status="paid", ship=None, var=None, data="2030-01-01T10:00:00.000-03:00"):
     _MLFalso.dados[f"/orders/{oid}"] = {"id": oid, "status": status, "date_created": data,
                                         "shipping": {"id": 7000 + oid} if ship else {},
-                                        "order_items": [{"item": {"id": item, "title": "x", "variation_id": var}, "quantity": qtd}]}
+                                        "order_items": [{"item": {"id": item, "title": "x", "variation_id": var}, "quantity": qtd, "unit_price": 45.5}]}
     if ship:
         _MLFalso.dados[f"/shipments/{7000 + oid}"] = {"id": 7000 + oid, "order_id": oid, **ship}
 
@@ -150,6 +150,7 @@ def test_disponivel_reserva_baixa_e_envio(conn):
     assert mle.processar_pedido(conn, CFG, 1) == 1
     r = mle.depois(conn, CFG, {"tipo": "venda"})
     assert {m["chave"]: m["depois"] for m in r["mudancas"]} == {"MLB1": 8, "MLB2": 4}
+    assert ep.estado(conn)["pedidos"][0]["valor"] == 45.5  # valor da venda (preço × unidades) para o resumo do armazém
     o = ep._uma(conn, "SELECT * FROM ep_pedidos WHERE id='1'")
     assert o["etapa"] == "venda" and o["limite_em"] == "2030-01-03T02:59:00Z"  # só a data conta: até 23:59
     assert ep.saldos(conn)["POTE-500"] == 10  # só reservado

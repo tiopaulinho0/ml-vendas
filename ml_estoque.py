@@ -337,6 +337,7 @@ def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=
         full = (ship or {}).get("logistic_type") == "fulfillment" if ship else (a or {}).get("origem") == "full"
         novos += ep.gravar_pedido(conn, {
             "id": str(order["id"]), "chave": chave, "qtd": int(it.get("quantity") or 1), "titulo": item.get("title"),
+            "valor": round(float(it.get("unit_price") or 0) * int(it.get("quantity") or 1), 2) or None,
             "criado_em": criado, "full_ml": full, "ml_status": order.get("status"), "envio_id": str(sid) if sid else None,
             "envio_status": (ship or {}).get("status"), "envio_substatus": (ship or {}).get("substatus"),
             "limite_em": None if full else _limite(conn, cli, ship, sid), "etapa": etapa}, origem)

@@ -181,6 +181,7 @@ function aplicar(x) {
     tShip: min(o.enviado_em),
     late: !!o.atrasado,
     tit: o.titulo,
+    valor: o.valor ?? null,
   }));
   S.shipments = x.envios_full.map((e) => ({
     id: "ENV-" + e.id,

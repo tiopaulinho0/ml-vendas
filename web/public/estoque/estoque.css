@@ -287,8 +287,8 @@ main {
 .fig {
   position: relative;
   aspect-ratio: 16/8; /* a cena ajusta à proporção do galpão */
-  min-height: 300px;
-  max-height: 74vh;
+  min-height: 240px;
+  max-height: var(--figmax, 74vh);
   width: 100%;
 }
 .fig canvas {
@@ -1052,8 +1052,7 @@ th.n {
 .worksum {
   display: none;
 }
-body.work .stage,
-body.work .gamey {
+body.work .arm3 {
   display: none;
 }
 body.work .worksum {
@@ -1244,4 +1243,149 @@ body.work .worksum {
 .qc a,
 td a {
   color: inherit;
+}
+
+/* Aba Armazém: o campo no meio, abas minimizadas dos lados */
+main:has(#v-armazem.on) {
+  padding-bottom: 14px;
+}
+.arm3 {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr) 232px;
+  gap: 14px;
+  align-items: start;
+}
+.lado {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  max-height: var(--ladomax, none);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.aba {
+  background: var(--card);
+  border: 2px solid var(--line);
+  box-shadow: 3px 3px 0 var(--sh);
+}
+.abah {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  box-shadow: none;
+  font: 600 14px/1.2 "Work Sans", system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.abah::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: 2px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg) translate(-2px, -2px);
+  transition: transform 0.15s;
+}
+.abah[aria-expanded="true"]::after {
+  transform: rotate(225deg) translate(-2px, -2px);
+}
+.abah b {
+  margin-left: auto;
+  font: 700 13px/1 "Work Sans", system-ui, sans-serif;
+  color: var(--mute);
+}
+.abah:focus-visible {
+  outline: 3px solid #ffe600;
+  outline-offset: -3px;
+}
+.abac {
+  padding: 4px 12px 12px;
+  border-top: 2px solid var(--line);
+}
+.abac[hidden] {
+  display: none;
+}
+.abac h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+.abac .feed li {
+  grid-template-columns: auto 1fr;
+}
+.armlive {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 7px;
+  background: #1c1a2e;
+  color: #f1efe8;
+  border: 2px solid #000;
+  box-shadow: 2px 2px 0 #000;
+  font: 700 11px/1 "Work Sans", system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  pointer-events: auto;
+  cursor: help;
+}
+.armlive i {
+  width: 8px;
+  height: 8px;
+  background: #ff3b3b;
+  border-radius: 50%;
+  animation: livePisca 1.6s steps(2) infinite;
+}
+.armlive.off i {
+  background: #888;
+  animation: none;
+}
+@keyframes livePisca {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .armlive i {
+    animation: none;
+  }
+}
+@media (max-width: 960px) {
+  .arm3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .arm3 .stage {
+    order: 1;
+  }
+  .lado.esq {
+    order: 2;
+  }
+  .lado.dir {
+    order: 3;
+  }
+  .lado {
+    max-height: none;
+    overflow: visible;
+  }
+}
+.abac .feed li > span:last-child {
+  grid-column: 1 / -1;
+}
+.abac .feed li {
+  grid-template-columns: 44px 1fr;
+}
+@media (min-width: 961px) {
+  main:has(#v-armazem.on) {
+    max-width: 1680px;
+  }
 }

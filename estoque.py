@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import core
 
-VERSAO = 7
+VERSAO = 8
 BRT = timezone(timedelta(hours=-3))
 ETAPAS = ("venda", "nf", "sep", "env")
 ABERTAS = ("venda", "nf")          # reservam estoque
@@ -82,7 +82,7 @@ def _schema(pg):
 _COLUNAS_NOVAS = [("ep_anuncios", "inventory_id", "TEXT"), ("ep_envios_full", "recebido_qtd", "INTEGER"),
                   ("ep_envios_full", "inbound_id", "TEXT"), ("ep_anuncios", "up_id", "TEXT"),
                   ("ep_anuncios", "qtd_dep_ml", "INTEGER"), ("ep_anuncios", "vendidos", "INTEGER"),
-                  ("ep_anuncios", "dep_local", "TEXT"), ("ep_depositos", "layout", "TEXT"),
+                  ("ep_anuncios", "dep_local", "TEXT"), ("ep_depositos", "layout", "TEXT"), ("ep_pedidos", "valor", "REAL"),
                   ("ep_prateleiras", "un_caixa", "INTEGER")]
 
 
@@ -882,16 +882,18 @@ def gravar_pedido(conn, d, origem="webhook ML"):
             return False  # cancelado antes de chegar aqui: nada a fazer
         lim = d.get("limite_em") or (None if d.get("full_ml") else limite_padrao(conn, d["criado_em"]))
         conn.execute("INSERT INTO ep_pedidos(conta_id, id, chave, qtd, titulo, etapa, full_ml, criado_em, limite_em, "
-                     "ml_status, envio_id, envio_status, envio_substatus, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     "ml_status, envio_id, envio_status, envio_substatus, atualizado_em, valor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (conn.conta, str(d["id"]), d["chave"], int(d["qtd"]), d.get("titulo"), "venda", int(bool(d.get("full_ml"))),
                       d["criado_em"], lim, d.get("ml_status"), d.get("envio_id"), d.get("envio_status"),
-                      d.get("envio_substatus"), agora()))
+                      d.get("envio_substatus"), agora(), d.get("valor")))
         a = _uma(conn, "SELECT titulo FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, d["chave"]))
         evento(conn, "venda", f"Venda {d['id']}: {d['qtd']}× {(a or {}).get('titulo') or d.get('titulo') or d['chave']}",
                {"o": str(d["id"]), "full": bool(d.get("full_ml"))}, origem)
     else:
         sets = {"ml_status": d.get("ml_status"), "envio_id": d.get("envio_id"), "envio_status": d.get("envio_status"),
                 "envio_substatus": d.get("envio_substatus"), "atualizado_em": agora()}
+        if d.get("valor") is not None:
+            sets["valor"] = d["valor"]
         if d.get("limite_em"):
             sets["limite_em"] = d["limite_em"]
             if d["limite_em"] > agora():
@@ -1067,7 +1069,7 @@ def estado(conn):
     checar_atrasos(conn)
     corte = iso(datetime.now(timezone.utc) - timedelta(days=3))
     pedidos = _linhas(conn, "SELECT id, chave, qtd, titulo, etapa, full_ml, criado_em, limite_em, nf_em, sep_em, enviado_em, "
-                            "picks, atrasado FROM ep_pedidos WHERE conta_id=? AND (etapa IN ('venda','nf','sep') OR "
+                            "picks, atrasado, valor FROM ep_pedidos WHERE conta_id=? AND (etapa IN ('venda','nf','sep') OR "
                             "criado_em >= ? OR enviado_em >= ?) ORDER BY criado_em", (conn.conta, corte, corte))
     for o in pedidos:
         o["picks"] = _j(o["picks"], [])

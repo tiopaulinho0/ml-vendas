@@ -41,9 +41,41 @@ function renderArmazem() {
   $("#ach").innerHTML = ACH.map(
     (a) => `<div class="${S.ach.has(a.id) ? "got" : ""}"><b>${esc(a.n)}</b>${esc(a.d)}</div>`,
   ).join("");
+  $("#abaScoreV").textContent = sc;
+  $("#abaEvV").textContent = S.feed.length || "";
+  const vhj = vendasHoje();
+  $("#abaResV").textContent = vhj.ml.n ? vhj.ml.n + " hoje" : "";
   const nx = S.orders
     .filter((o) => o.st !== "env" && o.st !== "cancelada" && !o.full && o.dl)
     .sort((a, b) => a.dl - b.dl)[0];
   $("#workSum").innerHTML =
     `<div class="box"><h3>Modo só trabalho</h3><p class="note" style="margin:0">Animação e gamificação pausadas. Alertas e sincronização seguem ligados.</p></div><div class="box"><h3>Próximo a vencer</h3><p class="resumo">${nx ? `<b>${esc(nx.id)}</b> · ${chip(nx.ch)} · limite ${dayLbl(nx.dl)} ${hm(nx.dl)}` : "Nenhum pedido aberto."}</p></div><div class="box"><h3>Fila</h3><p class="resumo"><b>${S.orders.filter(open).length}</b> aguardando NF · <b>${S.orders.filter((o) => o.st === "sep").length}</b> em separação</p></div>`;
 }
+
+/* abas dos lados: começam fechadas, abrem para baixo e lembram o que ficou aberto */
+(() => {
+  const chave = "estoque_abas";
+  let aberto = {};
+  try {
+    aberto = JSON.parse(localStorage.getItem(chave) || "{}");
+  } catch {}
+  const pintar = () => {
+    for (const a of document.querySelectorAll("#arm3 .aba")) {
+      const on = !!aberto[a.dataset.aba];
+      a.querySelector(".abah").setAttribute("aria-expanded", on);
+      a.querySelector(".abac").hidden = !on;
+    }
+  };
+  document.querySelector("#arm3").addEventListener("click", (ev) => {
+    const h = ev.target.closest(".abah");
+    if (!h) return;
+    const k = h.parentElement.dataset.aba;
+    aberto[k] = !aberto[k];
+    try {
+      localStorage.setItem(chave, JSON.stringify(aberto));
+    } catch {}
+    pintar();
+    if (typeof ajustarAltura === "function") ajustarAltura();
+  });
+  pintar();
+})();
