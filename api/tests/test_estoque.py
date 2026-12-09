@@ -531,3 +531,24 @@ def test_editar_e_apagar_produto(conn):
     assert ep._linhas(conn, "SELECT tipo, qtd FROM ep_movimentos WHERE sku='TAMPA-X' ORDER BY id")[-1] == {"tipo": "Exclusão", "qtd": 3}
     with pytest.raises(ep.ErroEstoque):
         ep.apagar_produto(conn, "TAMPA-X")
+
+
+def test_devolucao_e_cancelamento_depois_da_separacao_nao_voltam_estoque(conn):
+    """Regra do Paulo: devolução não mexe no estoque. A volta do produto é lançada à mão (Entrada)."""
+    _base(conn)
+    ep.aceitar_sugestoes(conn)
+    _pedido(5, "MLB1", qtd=2, ship={"status": "ready_to_ship", "substatus": "ready_to_print",
+                                    "logistic_type": "cross_docking"})
+    mle.processar_pedido(conn, CFG, 5)
+    ep.mudar_etapa(conn, 5, "sep")
+    assert ep.saldos(conn)["POTE-500"] == 8
+    # despachado, entregue e depois devolvido/cancelado no ML: o saldo fica como está
+    for st in ("shipped", "delivered", "not_delivered"):
+        _MLFalso.dados["/shipments/7005"]["status"] = st
+        mle.processar_pedido(conn, CFG, 5)
+    _MLFalso.dados["/orders/5"]["status"] = "cancelled"
+    _MLFalso.dados["/shipments/7005"]["status"] = "cancelled"
+    mle.processar_pedido(conn, CFG, 5)
+    assert ep.saldos(conn)["POTE-500"] == 8
+    assert ep.livres(conn)["POTE-500"] == 8
+    assert "lance a entrada" in ep.eventos_desde(conn, 0)[-1]["texto"]
