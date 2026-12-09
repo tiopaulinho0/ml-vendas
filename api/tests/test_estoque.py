@@ -230,6 +230,41 @@ def test_descartar_volta_na_importacao(conn):
     assert "MLB4-41" in {a["chave"] for a in ep.anuncios(conn)}
 
 
+def test_descartar_restante(conn):
+    _base(conn)
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}])
+    assert ep.descartar_pendentes(conn) == 4  # MLB2, MLB3, MLB4-41, MLB4-42
+    assert {a["chave"] for a in ep.anuncios(conn)} == {"MLB1"}
+    mle.importar_anuncios(conn, CFG)
+    assert len(ep.anuncios(conn)) == 5
+
+
+def test_full_vem_do_ml(conn):
+    # MLB1 tem estoque no centro do ML (user_product com meli_facility), embora a logística não diga Full;
+    # MLB2 tem inventory_id. A quantidade do Full é a do centro do ML, não a soma com o depósito.
+    _MLFalso.dados["/items/MLB1"]["user_product_id"] = "UP1"
+    _MLFalso.dados["/user-products/UP1/stock"] = {"locations": [{"type": "selling_address", "quantity": 3},
+                                                                {"type": "meli_facility", "quantity": 11}]}
+    _MLFalso.dados["/items/MLB2"]["inventory_id"] = "INV2"
+    _base(conn)
+    a1, a2, a3 = _anuncio(conn, "MLB1"), _anuncio(conn, "MLB2"), _anuncio(conn, "MLB4-41")
+    assert (a1["origem"], a1["qtd_ml"]) == ("full", 11)
+    assert (a2["origem"], a2["qtd_ml"]) == ("full", 1)
+    assert a3["origem"] == "dep"
+    # a origem não se escolhe no app
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}], "dep")
+    assert _anuncio(conn, "MLB1")["origem"] == "full"
+
+
+def test_venda_pelo_full_marca_anuncio(conn):
+    _base(conn)
+    _pedido(5, "MLB4", var=41, ship={"status": "ready_to_ship", "logistic_type": "fulfillment"})
+    mle.processar_pedido(conn, CFG, 5)
+    assert _anuncio(conn, "MLB4-41")["origem"] == "full"
+    mle.importar_anuncios(conn, CFG)  # o item não diz Full, mas a venda saiu do Full: continua Full
+    assert _anuncio(conn, "MLB4-41")["origem"] == "full"
+
+
 def test_variacoes_enviam_todas(conn):
     d1, _ = _base(conn)
     ep.criar_produto(conn, "TAMPA-AZ", "Tampa azul", d1["id"], 9)

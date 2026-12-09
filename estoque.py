@@ -510,7 +510,7 @@ def vincular(conn, chave, comp, origem=None):
     if not a:
         raise ErroEstoque("Anúncio não encontrado")
     comp = _comp_valida(conn, comp)
-    origem = origem if origem in ("dep", "full") else a["origem"]
+    origem = a["origem"]  # Full ou depósito vem do Mercado Livre; não se escolhe no app
     conn.execute("UPDATE ep_anuncios SET composicao=?, sugestao=NULL, novo=0, origem=? WHERE conta_id=? AND chave=?",
                  (json.dumps(comp), origem, conn.conta, chave))
     evento(conn, "anuncio", f"Anúncio {chave} vinculado: " + " + ".join(f"{c['u']}× {c['sku']}" for c in comp),
@@ -527,6 +527,23 @@ def descartar(conn, chave):
     if _j(a["composicao"], []):
         raise ErroEstoque("Esse anúncio já tem composição; edite em vez de descartar")
     conn.execute("DELETE FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave))
+    conn.commit()
+
+
+def descartar_pendentes(conn):
+    """Descarta de uma vez todos os anúncios ainda sem composição. Eles voltam na próxima importação."""
+    n = 0
+    for a in anuncios(conn):
+        if not a["comp"]:
+            conn.execute("DELETE FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, a["chave"]))
+            n += 1
+    conn.commit()
+    return n
+
+
+def marcar_full(conn, chave):
+    """O anúncio passa a ser do Full (o estoque dele é o que o ML informa)."""
+    conn.execute("UPDATE ep_anuncios SET origem='full' WHERE conta_id=? AND chave=?", (conn.conta, chave))
     conn.commit()
 
 
@@ -549,8 +566,12 @@ def gravar_anuncio_ml(conn, d, origem_evento=None):
     atual = _uma(conn, "SELECT chave, composicao, origem FROM ep_anuncios WHERE conta_id=? AND chave=?",
                  (conn.conta, d["chave"]))
     if atual:
-        # a origem (Full ou depósito) segue a logística do ML, a não ser que o anúncio já tenha composição
-        # e a logística não tenha mudado
+        # a origem (Full ou depósito) segue o ML. Se o cadastro do item não indica Full, mas o ML despachou
+        # vendas dele pelo Full nos últimos 30 dias, ele continua no Full.
+        if atual["origem"] == "full" and d["origem"] != "full" and _uma(
+                conn, "SELECT id FROM ep_pedidos WHERE conta_id=? AND chave=? AND full_ml=1 AND criado_em>=?",
+                (conn.conta, d["chave"], iso(datetime.now(timezone.utc) - timedelta(days=30)))):
+            d = {**d, "origem": "full"}
         conn.execute("UPDATE ep_anuncios SET titulo=?, variacao_nome=?, sku_ml=?, origem=?, status=?, qtd_ml=?, "
                      "thumbnail=?, permalink=?, atualizado_em=? WHERE conta_id=? AND chave=?",
                      (d["titulo"], d.get("variacao_nome"), d.get("sku_ml"), d["origem"], d.get("status"), d.get("qtd_ml"),

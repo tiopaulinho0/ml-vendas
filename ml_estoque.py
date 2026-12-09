@@ -47,28 +47,56 @@ def _sku_de(obj):
     return None
 
 
-def item_para_anuncios(item):
+def _estoque_full(cli, up_id):
+    """Saldo no Full (centro de distribuição do ML) de um user_product. None se o produto não tem estoque no Full
+    ou se o ML não respondeu. Resposta do ML: {"locations": [{"type": "meli_facility", "quantity": 5}, ...]}."""
+    if not cli or not up_id:
+        return None
+    try:
+        r = _get_ou_none(cli, f"/user-products/{up_id}/stock")
+    except ErroML:
+        return None
+    locs = [x for x in (r or {}).get("locations") or [] if x.get("type") == "meli_facility"]
+    return sum(int(x.get("quantity") or 0) for x in locs) if locs else None
+
+
+def item_para_anuncios(item, cli=None):
     """Um item do ML vira um anúncio no app; se tiver variações, cada variação vira um anúncio próprio
-    (cada uma tem o seu disponível no ML)."""
-    full = ((item.get("shipping") or {}).get("logistic_type") == "fulfillment")
-    base = {"item_id": item["id"], "titulo": item.get("title") or item["id"], "origem": "full" if full else "dep",
+    (cada uma tem o seu disponível no ML).
+
+    O anúncio é do Full quando o ML diz que a logística é fulfillment, quando ele tem inventory_id (código do
+    estoque no centro do ML) ou quando o estoque do user_product tem um local do tipo meli_facility. No Full a
+    quantidade é a que está no centro do ML; ela só muda pelo próprio ML (Envio Full recebido, vendas)."""
+    full_item = ((item.get("shipping") or {}).get("logistic_type") == "fulfillment") or bool(item.get("inventory_id"))
+    base = {"item_id": item["id"], "titulo": item.get("title") or item["id"],
             "status": item.get("status"), "permalink": item.get("permalink"),
             "thumbnail": (item.get("secure_thumbnail") or item.get("thumbnail") or "").replace("http://", "https://", 1)}
+
+    def origem_qtd(obj, qtd):
+        no_full = _estoque_full(cli, obj.get("user_product_id") or item.get("user_product_id"))
+        if no_full is not None:
+            return "full", no_full
+        if full_item or obj.get("inventory_id"):
+            return "full", qtd
+        return "dep", qtd
+
     vs = item.get("variations") or []
     if not vs:
-        return [{**base, "chave": item["id"], "variacao_id": "", "variacao_nome": None, "sku_ml": _sku_de(item),
-                 "qtd_ml": item.get("available_quantity")}]
+        o, q = origem_qtd(item, item.get("available_quantity"))
+        return [{**base, "origem": o, "chave": item["id"], "variacao_id": "", "variacao_nome": None,
+                 "sku_ml": _sku_de(item), "qtd_ml": q}]
     out = []
     for v in vs:
         nome = " / ".join(str(a.get("value_name")) for a in v.get("attribute_combinations") or [] if a.get("value_name"))
-        out.append({**base, "chave": f"{item['id']}-{v['id']}", "variacao_id": str(v["id"]), "variacao_nome": nome or None,
-                    "sku_ml": _sku_de(v) or _sku_de(item), "qtd_ml": v.get("available_quantity")})
+        o, q = origem_qtd(v, v.get("available_quantity"))
+        out.append({**base, "origem": o, "chave": f"{item['id']}-{v['id']}", "variacao_id": str(v["id"]),
+                    "variacao_nome": nome or None, "sku_ml": _sku_de(v) or _sku_de(item), "qtd_ml": q})
     return out
 
 
-def _gravar_item(conn, item, origem_evento=None):
+def _gravar_item(conn, item, origem_evento=None, cli=None):
     novos = 0
-    for d in item_para_anuncios(item):
+    for d in item_para_anuncios(item, cli):
         novos += ep.gravar_anuncio_ml(conn, d, origem_evento)
     conn.commit()
     return novos
@@ -79,7 +107,7 @@ def atualizar_item(conn, cfg, item_id, origem_evento="webhook ML", cli=None):
     item = _get_ou_none(cli, f"/items/{item_id}", {"include_attributes": "all"})
     if not item:
         return 0
-    return _gravar_item(conn, item, origem_evento)
+    return _gravar_item(conn, item, origem_evento, cli)
 
 
 def _ids_do_vendedor(cli, seller, status):
@@ -123,7 +151,7 @@ def importar_anuncios(conn, cfg):
         if itens is None:
             itens = [x for x in (_get_ou_none(cli, f"/items/{i_}", {"include_attributes": "all"}) for i_ in lote) if x]
         for item in itens:
-            novos += _gravar_item(conn, item)
+            novos += _gravar_item(conn, item, cli=cli)
     if not ep.config(conn, "ep_inicio"):
         core.gravar_config(conn, "ep_inicio", ep.agora())
     if novos:
@@ -200,6 +228,9 @@ def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=
             atualizar_item(conn, cfg, item["id"], origem, cli)
         a = ep._uma(conn, "SELECT origem FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave))
         full = (ship or {}).get("logistic_type") == "fulfillment" or (a or {}).get("origem") == "full"
+        if full and a and a["origem"] != "full":
+            # o ML despachou do Full: o anúncio é do Full, mesmo que o cadastro do item não tenha dito
+            ep.marcar_full(conn, chave)
         novos += ep.gravar_pedido(conn, {
             "id": str(order["id"]), "chave": chave, "qtd": int(it.get("quantity") or 1), "titulo": item.get("title"),
             "criado_em": criado, "full_ml": full, "ml_status": order.get("status"), "envio_id": str(sid) if sid else None,
