@@ -286,6 +286,24 @@ def test_misto_envia_so_o_deposito(conn):
     assert _anuncio(conn, "MLB1")["qtd_dep_ml"] == 9
 
 
+def test_multi_origem_seller_warehouse(conn):
+    # conta multi-origem: o depósito aparece como seller_warehouse; centro do Full listado com 0 e sem logística
+    # Full não faz o anúncio virar Full
+    _MLFalso.dados["/items/MLB1"]["user_product_id"] = "UP1"
+    _MLFalso.dados["/user-products/UP1/stock"] = {"locations": [
+        {"type": "seller_warehouse", "store_id": "82", "network_node_id": "N1", "quantity": 4},
+        {"type": "meli_facility", "quantity": 0}]}
+    _base(conn)
+    a = _anuncio(conn, "MLB1")
+    assert (a["origem"], a["qtd_dep_ml"]) == ("dep", 4)
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}])
+    core.gravar_config(conn, "ep_sync_ativo", "1")
+    r = mle.depois(conn, CFG)
+    assert r["erros"] == []
+    assert _MLFalso.puts == [("/user-products/UP1/stock/type/seller_warehouse",
+                              {"locations": [{"store_id": "82", "network_node_id": "N1", "quantity": 10}]})]
+
+
 def test_variacoes_enviam_todas(conn):
     d1, _ = _base(conn)
     ep.criar_produto(conn, "TAMPA-AZ", "Tampa azul", d1["id"], 9)
