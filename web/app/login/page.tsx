@@ -1,7 +1,7 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { api, salvarSessao } from "@/lib/api";
+import { API_URL, api, salvarSessao } from "@/lib/api";
 import { IconeMarca } from "@/components/Icones";
 
 export default function Login() {
@@ -10,6 +10,11 @@ export default function Login() {
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
+
+  // acorda o servidor (plano grátis do Render dorme) enquanto a pessoa digita a senha
+  useEffect(() => {
+    fetch(`${API_URL}/api/saude`).catch(() => {});
+  }, []);
 
   async function entrar(e: FormEvent) {
     e.preventDefault();

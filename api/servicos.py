@@ -6,10 +6,14 @@ do FastAPI, então dá para testar com pandas puro.
 
 Separado por conta: a conexão (conn.conta) já filtra tudo pela conta de quem fez login.
 """
+import copy
+import functools
 import json
 import math
 import os
 import sys
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
@@ -74,14 +78,92 @@ def atalho(nome, v=None):
     return h - timedelta(days=29), h
 
 
+# ------------------------------------------------------------------ cache das vendas
+# Carregar todas as vendas e calcular custo/imposto de cada uma é a parte mais pesada de cada tela.
+# O resultado fica guardado na memória do servidor, por conta, e só é refeito quando algo muda no
+# banco: antes de usar, uma consulta leve confere uma "assinatura" das tabelas (quantidade de linhas,
+# maior id e somas). Gravações feitas pelo próprio servidor também limpam o cache (limpar_cache).
+VALIDADE_CACHE = 600  # segundos; rede de segurança para mudanças que a assinatura não pega
+_cache = {}
+_travas = {}
+_trava_geral = threading.Lock()
+
+_SQL_ASSINATURA = (
+    "SELECT (SELECT COUNT(*) FROM vendas WHERE conta_id=?) AS v_n, (SELECT MAX(id) FROM vendas WHERE conta_id=?) AS v_id, "
+    "(SELECT SUM(total) FROM vendas WHERE conta_id=?) AS v_tot, (SELECT SUM(cancelada) FROM vendas WHERE conta_id=?) AS v_canc, "
+    "(SELECT SUM(unidades) FROM vendas WHERE conta_id=?) AS v_un, "
+    "(SELECT COUNT(*) FROM custos WHERE conta_id=?) AS c_n, (SELECT MAX(id) FROM custos WHERE conta_id=?) AS c_id, "
+    "(SELECT SUM(custo) FROM custos WHERE conta_id=?) AS c_soma, "
+    "(SELECT COUNT(*) FROM impostos WHERE conta_id=?) AS i_n, (SELECT MAX(id) FROM impostos WHERE conta_id=?) AS i_id, "
+    "(SELECT SUM(aliquota) FROM impostos WHERE conta_id=?) AS i_soma, "
+    "(SELECT COUNT(*) FROM publicidade WHERE conta_id=?) AS p_n, (SELECT MAX(id) FROM publicidade WHERE conta_id=?) AS p_id, "
+    "(SELECT SUM(valor) FROM publicidade WHERE conta_id=?) AS p_soma, "
+    "(SELECT valor FROM config WHERE conta_id=? AND chave='ml_ultima_sincronizacao') AS sinc")
+
+
+def _assinatura(conn):
+    d = conn.df(_SQL_ASSINATURA, (conn.conta,) * 15)
+    return tuple(None if pd.isna(x) else (round(float(x), 4) if isinstance(x, float) else str(x))
+                 for x in d.iloc[0].tolist())
+
+
+def limpar_cache():
+    """Esquece as vendas guardadas (chamado depois de qualquer gravação)."""
+    with _trava_geral:
+        _cache.clear()
+
+
+def _entrada(conn):
+    """Dados da conta guardados e ainda válidos: {"dados": (v, pub, nomes), "respostas": {...}}.
+    A conferência é feita uma vez por requisição (fica anotada na própria conexão)."""
+    e = getattr(conn, "_entrada_cache", None)
+    if e is not None:
+        return e
+    chave = (conn.url or conn.path, conn.conta)
+    with _trava_geral:
+        trava = _travas.setdefault(chave, threading.Lock())
+    with trava:  # pedidos simultâneos da mesma conta esperam um único carregamento
+        assin = _assinatura(conn)
+        e = _cache.get(chave)
+        if not (e and e["assinatura"] == assin and time.monotonic() - e["momento"] < VALIDADE_CACHE):
+            v = core.carregar(conn)
+            pub = core.listar_publicidade(conn)
+            nomes = core.nomes_produtos(v) if not v.empty else {}
+            e = {"assinatura": assin, "momento": time.monotonic(), "dados": (v, pub, nomes), "respostas": {}}
+            with _trava_geral:
+                _cache[chave] = e
+    conn._entrada_cache = e
+    return e
+
+
+def _carregar_com_cache(conn):
+    return _entrada(conn)["dados"]
+
+
+def guardar_resposta(fn):
+    """Guarda a resposta pronta de uma tela para os mesmos parâmetros enquanto os dados não mudam
+    (voltar para uma tela ou trocar de período e voltar fica instantâneo)."""
+    @functools.wraps(fn)
+    def embrulho(conn, *args, **kwargs):
+        respostas = _entrada(conn)["respostas"]
+        chave = (fn.__name__, repr(args), repr(sorted(kwargs.items())))
+        if chave in respostas:
+            return copy.deepcopy(respostas[chave])
+        r = fn(conn, *args, **kwargs)
+        if len(respostas) > 300:
+            respostas.clear()
+        respostas[chave] = copy.deepcopy(r)
+        return r
+    return embrulho
+
+
 class Dados:
-    """Vendas e publicidade carregadas uma vez por requisição."""
+    """Vendas e publicidade da conta (vêm do cache quando nada mudou no banco). Não alterar
+    self.v / self.pub no lugar: são compartilhados entre requisições."""
 
     def __init__(self, conn, conta=1):
         self.conn, self.conta = conn, conta
-        self.v = core.carregar(conn)
-        self.pub = core.listar_publicidade(conn)
-        self.nomes = core.nomes_produtos(self.v) if not self.v.empty else {}
+        self.v, self.pub, self.nomes = _carregar_com_cache(conn)
 
     def recorte(self, a, b, freq="Mensal", skus=None):
         """Vendas, publicidade rateada e totais de [a, b]. A publicidade da conta inteira é dividida
@@ -115,6 +197,7 @@ def _var(atual, anterior, pontos=False):
 
 
 # ------------------------------------------------------------------ visão geral
+@guardar_resposta
 def resumo(conn, inicio, fim, skus=None, agrupar="dia", conta=1):
     """Tudo que a Visão geral mostra: indicadores com comparação, cascata, série e totais."""
     d = Dados(conn, conta)
@@ -164,6 +247,7 @@ def resumo(conn, inicio, fim, skus=None, agrupar="dia", conta=1):
     })
 
 
+@guardar_resposta
 def alertas(conn, inicio, fim, conta=1, margem_minima=5.0, unidades_minimas=5):
     """Avisos da Visão geral: produtos com margem baixa, SKUs sem custo e cancelamentos."""
     d = Dados(conn, conta)
@@ -204,6 +288,7 @@ def _fotos(conn, d):
     return {s: (fotos.get(a) or None) for s, a in anuncios.items()}
 
 
+@guardar_resposta
 def produtos(conn, conta=1):
     """Lista de produtos (SKU, nome, anúncio, foto, custo atual) para filtros e telas."""
     d = Dados(conn, conta)
@@ -219,6 +304,7 @@ def produtos(conn, conta=1):
     return limpo(lista)
 
 
+@guardar_resposta
 def ranking(conn, inicio, fim, criterio="lucro", conta=1):
     """Ranking do período com posição, curva ABC (sempre pelo lucro), participação e foto."""
     if criterio not in core.CRITERIOS_RANKING:
@@ -270,6 +356,7 @@ def simular(custo, margem, preco=None, **args):
 
 
 # ------------------------------------------------------------------ custos dos produtos
+@guardar_resposta
 def custos(conn, conta=1):
     """Tela Custos: todos os produtos vendidos com o custo atual e os que têm vendas sem custo."""
     d = Dados(conn, conta)

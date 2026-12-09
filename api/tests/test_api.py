@@ -508,3 +508,46 @@ def test_integracoes_configurado(token, monkeypatch):
     assert r.status_code == 409
     r = cli.post("/api/integracoes/ml/buscar", headers=h(token), json={"inicio": "2026-01-01", "fim": "2026-11-30"})
     assert r.status_code == 400
+
+
+# ------------------------------------------------------------------ cache (velocidade)
+def test_cache_reaproveita_e_percebe_mudanca_feita_fora_do_servidor(token, monkeypatch):
+    import core
+    cli.post("/api/publicidade", headers=h(token), json={"mes": "2026-01", "valor": 1})  # gravação limpa o cache
+    chamadas = []
+    original = core.carregar
+    monkeypatch.setattr(core, "carregar", lambda conn: chamadas.append(1) or original(conn))
+    antes = cli.get("/api/resumo", params=NOV, headers=h(token)).json()
+    assert cli.get("/api/resumo", params=NOV, headers=h(token)).json() == antes
+    assert cli.get("/api/ranking", params=NOV, headers=h(token)).status_code == 200
+    assert len(chamadas) == 1  # as vendas foram lidas do banco uma vez só
+
+    # gravação feita por outro programa (ex.: a busca diária): a assinatura das tabelas muda
+    fora = core.conectar(path=DB)
+    core.salvar_publicidade(fora, "2026-11", 1000.0, sku="RELOGIO")
+    try:
+        depois = cli.get("/api/resumo", params=NOV, headers=h(token)).json()
+        assert depois["totais"]["publicidade"] != antes["totais"]["publicidade"]
+        assert len(chamadas) == 2
+    finally:
+        pid = int(fora.df("SELECT id FROM publicidade WHERE mes='2026-11' AND sku='RELOGIO'")["id"].iloc[0])
+        core.apagar_publicidade(fora, pid)
+        fora.con.close()
+    assert cli.get("/api/resumo", params=NOV, headers=h(token)).json() == antes
+
+
+def test_gravacao_pelo_site_limpa_o_cache(token):
+    antes = cli.get("/api/resumo", params=NOV, headers=h(token)).json()["totais"]["imposto"]
+    r = cli.post("/api/impostos", headers=h(token), json={"aliquota": 50, "vigencia": "2026-11-02"})
+    assert r.status_code == 200, r.text
+    novo = [i for i in cli.get("/api/impostos", headers=h(token)).json()["itens"] if i["vigencia_inicio"] == "2026-11-02"][0]
+    try:
+        assert cli.get("/api/resumo", params=NOV, headers=h(token)).json()["totais"]["imposto"] != antes
+    finally:
+        cli.delete(f"/api/impostos/{novo['id']}", headers=h(token))
+    assert cli.get("/api/resumo", params=NOV, headers=h(token)).json()["totais"]["imposto"] == antes
+
+
+def test_respostas_comprimidas(token):
+    r = cli.get("/api/vendas", params=NOV, headers={**h(token), "Accept-Encoding": "gzip"})
+    assert r.status_code == 200 and r.headers.get("content-encoding") == "gzip"

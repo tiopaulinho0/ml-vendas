@@ -23,6 +23,7 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import secrets
 import sys
 import time
@@ -32,6 +33,7 @@ from datetime import date, timedelta
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 from typing import List
 
@@ -52,6 +54,16 @@ app = FastAPI(title="DUO Painel API", version="0.1.0", docs_url="/api/docs", ope
 origens = [o.strip() for o in os.environ.get("FRONTEND_ORIGINS", "http://localhost:3000").split(",") if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origens, allow_credentials=False,
                    allow_methods=["GET", "POST", "DELETE"], allow_headers=["Authorization", "Content-Type"])
+app.add_middleware(GZipMiddleware, minimum_size=1000)  # respostas grandes (lista de vendas) vão comprimidas
+
+
+@app.middleware("http")
+async def _limpar_cache_apos_gravar(request: Request, call_next):
+    """Qualquer gravação (POST/DELETE) pode mudar os números: o cache das vendas é refeito."""
+    resposta = await call_next(request)
+    if request.method in ("POST", "DELETE"):
+        sv.limpar_cache()
+    return resposta
 
 
 # ------------------------------------------------------------------ banco
@@ -138,18 +150,61 @@ def usuario(authorization: Optional[str] = Header(None)):
     return {"usuario": dados["u"], "conta": dados["c"]}
 
 
+# Conexões com o Postgres guardadas para reaproveitar: abrir uma nova no Neon (com SSL) custa várias
+# idas e voltas pela rede. Cada requisição pega uma só para ela e devolve no fim. Conexões paradas há
+# mais de 4 minutos são descartadas (o Neon gratuito desliga após 5 minutos sem uso).
+_conexoes = queue.LifoQueue()
+MAX_CONEXOES_GUARDADAS = 4
+MAX_OCIOSA = 240
+
+
+def _pegar_conexao():
+    while True:
+        try:
+            con, quando = _conexoes.get_nowait()
+        except queue.Empty:
+            return None
+        if not con.closed and time.monotonic() - quando < MAX_OCIOSA:
+            return con
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def _devolver_conexao(con):
+    try:
+        if con.closed:
+            return
+        con.rollback()  # nada de transação aberta para a próxima requisição
+        if _conexoes.qsize() < MAX_CONEXOES_GUARDADAS:
+            _conexoes.put((con, time.monotonic()))
+            return
+    except Exception:
+        pass
+    try:
+        con.close()
+    except Exception:
+        pass
+
+
 def banco(u=Depends(usuario)):
-    """Uma conexão por requisição (o Neon aceita bem; evita dividir conexão entre threads), presa à
-    conta de quem fez login: todas as leituras e gravações ficam dentro dela."""
-    conn = core.Banco(url=_url(), path=os.environ.get("SQLITE_PATH"), conta=u["conta"])
+    """Uma conexão por requisição (nunca dividida entre threads), presa à conta de quem fez login:
+    todas as leituras e gravações ficam dentro dela. No Postgres, a conexão é reaproveitada."""
+    url = _url()
+    conn = core.Banco(url=url, path=os.environ.get("SQLITE_PATH"), conta=u["conta"],
+                      con=_pegar_conexao() if url else None)
     conn.versao_tabelas = core.VERSAO_TABELAS
     try:
         yield conn
     finally:
-        try:
-            conn.con.close()
-        except Exception:
-            pass
+        if conn.pg:
+            _devolver_conexao(conn.con)
+        else:
+            try:
+                conn.con.close()
+            except Exception:
+                pass
 
 
 # ------------------------------------------------------------------ período

@@ -1,7 +1,7 @@
 "use client";
 // Período escolhido, o mesmo em todas as telas (fica salvo no navegador).
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 
 export type Atalho = "7d" | "30d" | "mes" | "mes_passado" | "personalizado";
 export type Periodo = { atalho: Atalho; inicio: string; fim: string };
@@ -34,18 +34,21 @@ const padrao = (): Periodo => ({ atalho: "30d", ...intervalo("30d") });
 
 const Ctx = createContext<{ periodo: Periodo; mudar: (p: Periodo) => void }>({ periodo: padrao(), mudar: () => {} });
 
-export function PeriodoProvider({ children }: { children: ReactNode }) {
-  const [periodo, setPeriodo] = useState<Periodo>(padrao);
+/** Período salvo no navegador (lido já no primeiro desenho, para as telas não buscarem os dados duas vezes). */
+function salvo(): Periodo {
+  try {
+    const s = JSON.parse(window.localStorage.getItem(CHAVE) || "null") as Periodo | null;
+    if (s && s.atalho) {
+      // atalhos são recalculados (ex.: "Este mês" vira o mês atual quando o mês muda)
+      return s.atalho === "personalizado" ? s : { atalho: s.atalho, ...intervalo(s.atalho) };
+    }
+  } catch {}
+  return padrao();
+}
 
-  useEffect(() => {
-    try {
-      const s = JSON.parse(window.localStorage.getItem(CHAVE) || "null") as Periodo | null;
-      if (s && s.atalho) {
-        // atalhos são recalculados (ex.: "Este mês" vira o mês atual quando o mês muda)
-        setPeriodo(s.atalho === "personalizado" ? s : { atalho: s.atalho, ...intervalo(s.atalho) });
-      }
-    } catch {}
-  }, []);
+export function PeriodoProvider({ children }: { children: ReactNode }) {
+  // só é montado no navegador (o layout do painel espera conferir o login antes de desenhar)
+  const [periodo, setPeriodo] = useState<Periodo>(() => (typeof window === "undefined" ? padrao() : salvo()));
 
   const mudar = (p: Periodo) => {
     setPeriodo(p);

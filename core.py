@@ -129,16 +129,20 @@ class Banco:
     (o banco gratuito "dorme" quando fica parado), reconecta sozinho uma vez.
     """
 
-    def __init__(self, url=None, path=None, conta=1):
+    def __init__(self, url=None, path=None, conta=1, con=None):
         self.url, self.path = url, path or DB_PATH
         self.pg = bool(url)
         self.conta = int(conta)  # todas as leituras e gravações ficam dentro desta conta
-        self._abrir()
+        if con is not None:  # conexão já aberta (reaproveitada pelo servidor)
+            self.con = con
+        else:
+            self._abrir()
 
     def _abrir(self):
         if self.pg:
             import psycopg2
-            self.con = psycopg2.connect(self.url, connect_timeout=20)
+            self.con = psycopg2.connect(self.url, connect_timeout=20, keepalives=1, keepalives_idle=30,
+                                        keepalives_interval=10, keepalives_count=3)
         else:
             self.con = sqlite3.connect(self.path, check_same_thread=False)
 
