@@ -59,7 +59,7 @@ abra a aplicação e edite:
 - **Permissões (scopes)**: marque leitura **e escrita** (`read`, `write`) e acesso offline (`offline_access`).
   Escrita é necessária para mudar o estoque dos anúncios e responder perguntas.
 - **URL de retorno de notificações**: `https://ml-vendas-teal.vercel.app/api/ml/notificacoes`
-- **Tópicos**: Orders (`orders_v2`), Questions, Items e Shipments.
+- **Tópicos**: Orders (`orders_v2`), Questions, Items, Shipments e, em Fulfillment, **fbm stock operations** (o app confirma sozinho o recebimento dos envios Full e atualiza o saldo do Full).
 - A URL de redirecionamento continua `https://ml-vendas-teal.vercel.app/integracoes`.
 
 Depois de mudar as permissões, **reconecte** o ML na tela Integrações do painel, para o token novo valer com

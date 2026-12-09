@@ -284,14 +284,47 @@ def test_full_envio(conn):
     e = ep.criar_envio_full(conn, "MLB3", 4)
     assert e["picks"] == [{"sku": "POTE-500", "a": f"{d1['id']}/A-01", "q": 8}]
     assert ep.saldos(conn)["POTE-500"] == 2
-    ep.mudar_envio_full(conn, e["id"], "transito")
-    ep.mudar_envio_full(conn, e["id"], "recebido")
+    assert ep._uma(conn, "SELECT status FROM ep_envios_full")["status"] == "transito"  # saída registrada
+    ep.mudar_envio_full(conn, e["id"], "recebido")  # plano B manual
     assert ep._uma(conn, "SELECT status FROM ep_envios_full")["status"] == "recebido"
     # venda Full não reserva nem baixa o depósito
     _pedido(5, "MLB3", ship={"status": "shipped", "logistic_type": "fulfillment"})
     mle.processar_pedido(conn, CFG, 5)
     assert ep._uma(conn, "SELECT etapa, full_ml FROM ep_pedidos WHERE id='5'") == {"etapa": "env", "full_ml": 1}
     assert ep.saldos(conn)["POTE-500"] == 2
+
+
+def test_full_recebimento_pelo_ml(conn):
+    _MLFalso.dados["/items/MLB3"]["inventory_id"] = "INV3"
+    _MLFalso.dados["/inventories/INV3/stock/fulfillment"] = {"inventory_id": "INV3", "available_quantity": 7}
+    d1, _ = _base(conn)
+    a = _anuncio(conn, "MLB3")
+    assert (a["origem"], a["inventory_id"], a["qtd_ml"]) == ("full", "INV3", 7)
+    ep.vincular(conn, "MLB3", [{"sku": "POTE-500", "u": 2}])
+    e1 = ep.criar_envio_full(conn, "MLB3", 3)
+    e2 = ep.criar_envio_full(conn, "MLB3", 2)
+    assert ep.saldos(conn)["POTE-500"] == 0
+    # nada recebido ainda: continua a caminho
+    _MLFalso.dados["/stock/fulfillment/operations/search"] = {"results": [], "paging": {"scroll": None}}
+    assert mle.conferir_full(conn, CFG)["recebidos"] == 0
+    # o ML recebeu o primeiro envio em duas partes (mesmo inbound) e contou 2 em vez de 3; o saldo vem do ML
+    hoje = ep.agora()
+    _MLFalso.dados["/stock/fulfillment/operations/search"] = {"results": [
+        {"id": 1, "type": "INBOUND_RECEPTION", "date_created": hoje, "detail": {"available_quantity": 1},
+         "external_references": [{"type": "inbound_id", "value": "IN-9"}]},
+        {"id": 2, "type": "INBOUND_RECEPTION", "date_created": hoje, "detail": {"available_quantity": 1},
+         "external_references": [{"type": "inbound_id", "value": "IN-9"}]},
+        {"id": 3, "type": "SALE_CONFIRMATION", "date_created": hoje, "detail": {"available_quantity": -1}}],
+        "paging": {"scroll": None}}
+    _MLFalso.dados["/inventories/INV3/stock/fulfillment"]["available_quantity"] = 8
+    assert mle.conferir_full(conn, CFG)["recebidos"] == 1
+    r1 = ep._uma(conn, "SELECT status, recebido_qtd, inbound_id FROM ep_envios_full WHERE id=?", (e1["id"],))
+    assert r1 == {"status": "recebido", "recebido_qtd": 2, "inbound_id": "IN-9"}
+    assert ep._uma(conn, "SELECT status FROM ep_envios_full WHERE id=?", (e2["id"],))["status"] == "transito"
+    assert _anuncio(conn, "MLB3")["qtd_ml"] == 8
+    assert any(ev["tipo"] == "falta" for ev in ep._linhas(conn, "SELECT tipo FROM ep_eventos"))
+    # o mesmo recebimento não é usado de novo para o segundo envio
+    assert mle.conferir_full(conn, CFG)["recebidos"] == 0
 
 
 def test_perguntas(conn):

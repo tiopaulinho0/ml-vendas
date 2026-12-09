@@ -18,7 +18,8 @@ import ml_api
 from ml_api import ErroML
 
 MAX_ENVIOS_POR_VEZ = 60
-TOPICOS = ("orders_v2", "orders", "questions", "items", "shipments")
+TOPICOS = ("orders_v2", "orders", "questions", "items", "shipments", "fbm_stock_operations")
+CONFERIR_FULL_MIN = 30  # com envio a caminho do Full, confere o recebimento no ML a cada 30 min (pelo cron)
 
 
 def _seller(conn, cfg):
@@ -47,6 +48,17 @@ def _sku_de(obj):
     return None
 
 
+def _saldo_inventario(cli, inv):
+    """Disponível no Full de um inventory_id (GET /inventories/{id}/stock/fulfillment). None se o ML não respondeu."""
+    if not cli or not inv:
+        return None
+    try:
+        r = _get_ou_none(cli, f"/inventories/{inv}/stock/fulfillment")
+    except ErroML:
+        return None
+    return int(r["available_quantity"]) if r and r.get("available_quantity") is not None else None
+
+
 def _estoque_full(cli, up_id):
     """Saldo no Full (centro de distribuição do ML) de um user_product. None se o produto não tem estoque no Full
     ou se o ML não respondeu. Resposta do ML: {"locations": [{"type": "meli_facility", "quantity": 5}, ...]}."""
@@ -73,23 +85,26 @@ def item_para_anuncios(item, cli=None):
             "thumbnail": (item.get("secure_thumbnail") or item.get("thumbnail") or "").replace("http://", "https://", 1)}
 
     def origem_qtd(obj, qtd):
-        no_full = _estoque_full(cli, obj.get("user_product_id") or item.get("user_product_id"))
+        inv = obj.get("inventory_id") or (None if obj is item else item.get("inventory_id"))
+        no_full = _saldo_inventario(cli, inv)
+        if no_full is None:
+            no_full = _estoque_full(cli, obj.get("user_product_id") or item.get("user_product_id"))
         if no_full is not None:
-            return "full", no_full
-        if full_item or obj.get("inventory_id"):
-            return "full", qtd
-        return "dep", qtd
+            return "full", no_full, inv
+        if full_item or inv:
+            return "full", qtd, inv
+        return "dep", qtd, inv
 
     vs = item.get("variations") or []
     if not vs:
-        o, q = origem_qtd(item, item.get("available_quantity"))
-        return [{**base, "origem": o, "chave": item["id"], "variacao_id": "", "variacao_nome": None,
+        o, q, inv = origem_qtd(item, item.get("available_quantity"))
+        return [{**base, "origem": o, "inventory_id": inv, "chave": item["id"], "variacao_id": "", "variacao_nome": None,
                  "sku_ml": _sku_de(item), "qtd_ml": q}]
     out = []
     for v in vs:
         nome = " / ".join(str(a.get("value_name")) for a in v.get("attribute_combinations") or [] if a.get("value_name"))
-        o, q = origem_qtd(v, v.get("available_quantity"))
-        out.append({**base, "origem": o, "chave": f"{item['id']}-{v['id']}", "variacao_id": str(v["id"]),
+        o, q, inv = origem_qtd(v, v.get("available_quantity"))
+        out.append({**base, "origem": o, "inventory_id": inv, "chave": f"{item['id']}-{v['id']}", "variacao_id": str(v["id"]),
                     "variacao_nome": nome or None, "sku_ml": _sku_de(v) or _sku_de(item), "qtd_ml": q})
     return out
 
@@ -236,6 +251,8 @@ def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=
             "criado_em": criado, "full_ml": full, "ml_status": order.get("status"), "envio_id": str(sid) if sid else None,
             "envio_status": (ship or {}).get("status"), "envio_substatus": (ship or {}).get("substatus"),
             "limite_em": None if full else _limite(ship), "etapa": etapa}, origem)
+        if full and not existe:
+            atualizar_item(conn, cfg, item["id"], None, cli)  # o saldo do Full muda com a venda; o número vem do ML
     return novos
 
 
@@ -432,6 +449,23 @@ def _processar_fila(conn, cfg, so_conta, limite):
                 c.execute("UPDATE ml_notificacoes SET tentativas=tentativas+1, erro=? WHERE id=?", (str(e)[:300], n["id"]))
             c.commit()
         depois(c, cfg)
+    # com envio a caminho do Full, confere o recebimento no ML de tempos em tempos (cobre aviso perdido)
+    for conta in set(contas.values()):
+        if so_conta is not None and conta != int(so_conta):
+            continue
+        c = _na_conta(conn, conta)
+        ult = ep.config(c, "ep_full_conferido_em")
+        if ult and ep.iso(ult) > ep.iso(datetime.now(timezone.utc) - timedelta(minutes=CONFERIR_FULL_MIN)):
+            continue
+        if not ep._uma(c, "SELECT id FROM ep_envios_full WHERE conta_id=? AND status IN ('prep','transito')", (c.conta,)):
+            continue
+        try:
+            conferir_full(c, cfg)
+        except Exception:  # noqa: BLE001 - a conferência do Full não pode travar a fila
+            try:
+                c.con.rollback()
+            except Exception:
+                pass
     # limpeza: avisos já processados há mais de 7 dias
     conn.execute("DELETE FROM ml_notificacoes WHERE processado_em IS NOT NULL AND processado_em < ?",
                  (ep.iso(datetime.now(timezone.utc) - timedelta(days=7)),))
@@ -447,6 +481,8 @@ def _tratar(conn, cfg, cli, topico, recurso):
         processar_pergunta(conn, cfg, rid, "webhook ML", cli)
     elif topico == "items":
         atualizar_item(conn, cfg, rid, "webhook ML", cli)
+    elif topico.startswith("fbm"):
+        conferir_full(conn, cfg, cli)
     elif topico == "shipments":
         pedidos = ep._linhas(conn, "SELECT DISTINCT id FROM ep_pedidos WHERE conta_id=? AND envio_id=?", (conn.conta, rid))
         if pedidos:
@@ -456,6 +492,74 @@ def _tratar(conn, cfg, cli, topico, recurso):
             s = _get_ou_none(cli, f"/shipments/{rid}")
             if s and s.get("order_id"):
                 processar_pedido(conn, cfg, s["order_id"], "webhook ML", cli)
+
+
+def _operacoes_recebimento(cli, seller, inv, desde):
+    """Recebimentos (INBOUND_RECEPTION) de um inventory_id desde 'desde' (o ML guarda 60 dias)."""
+    lim = datetime.now(timezone.utc) - timedelta(days=59)
+    ini = max(datetime.fromisoformat(desde.replace("Z", "+00:00")) - timedelta(days=1), lim)
+    p = {"seller_id": seller, "inventory_id": inv, "type": "INBOUND_RECEPTION",
+         "date_from": ini.strftime("%Y-%m-%d"),
+         "date_to": (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d")}
+    ops = []
+    for _ in range(10):
+        r = _get_ou_none(cli, "/stock/fulfillment/operations/search", p) or {}
+        res = r.get("results") or []
+        ops += [o for o in res if str(o.get("type", "")).upper() == "INBOUND_RECEPTION"]
+        scroll = (r.get("paging") or {}).get("scroll") or r.get("scroll")
+        if not res or not scroll:
+            break
+        p = {**p, "scroll": scroll}
+    return ops
+
+
+def _inbound(op):
+    for ref in op.get("external_references") or []:
+        if ref.get("type") == "inbound_id":
+            return str(ref.get("value"))
+    return None
+
+
+def conferir_full(conn, cfg, cli=None):
+    """Atualiza o saldo do Full de cada anúncio Full pelo ML e marca como recebidos os envios que o ML já
+    registrou no centro dele (com a quantidade que o ML contou)."""
+    cli = cli or ml_api.Cliente(conn, cfg)
+    seller = _seller(conn, cfg)
+    anuncs = {a["chave"]: a for a in ep.anuncios(conn) if a["origem"] == "full"}
+    for a in anuncs.values():
+        q = _saldo_inventario(cli, a.get("inventory_id"))
+        if q is not None and q != a.get("qtd_ml"):
+            ep.atualizar_qtd_full(conn, a["chave"], q)
+    recebidos = 0
+    transito = ep._linhas(conn, "SELECT id, chave, qtd, criado_em, inbound_id FROM ep_envios_full WHERE conta_id=? "
+                                "AND status IN ('prep','transito') ORDER BY id", (conn.conta,))
+    usados = {r["inbound_id"] for r in ep._linhas(conn, "SELECT inbound_id FROM ep_envios_full WHERE conta_id=? "
+                                                        "AND inbound_id IS NOT NULL", (conn.conta,))}
+    por_chave = {}
+    for e in transito:
+        por_chave.setdefault(e["chave"], []).append(e)
+    for chave, envios in por_chave.items():
+        inv = (anuncs.get(chave) or {}).get("inventory_id")
+        if not inv:
+            continue
+        grupos = {}
+        for op in _operacoes_recebimento(cli, seller, inv, envios[0]["criado_em"]):
+            k = _inbound(op) or f"op-{op.get('id')}"
+            g = grupos.setdefault(k, {"q": 0, "quando": op.get("date_created") or ""})
+            det = op.get("detail") or {}
+            g["q"] += int(det.get("available_quantity") or 0) + int(det.get("not_available_quantity") or 0)
+            g["quando"] = min(g["quando"], op.get("date_created") or g["quando"])
+        livres = sorted(((k, g) for k, g in grupos.items() if k not in usados), key=lambda x: x[1]["quando"])
+        for e in envios:
+            par = next(((k, g) for k, g in livres if (ep.iso(g["quando"]) or "") >= e["criado_em"][:10]), None)
+            if not par:
+                break
+            livres.remove(par)
+            usados.add(par[0])
+            ep.receber_envio_full(conn, e["id"], par[1]["q"], par[0])
+            recebidos += 1
+    core.gravar_config(conn, "ep_full_conferido_em", ep.agora())
+    return {"recebidos": recebidos}
 
 
 def gravar_aviso(conn, corpo):
@@ -477,4 +581,5 @@ def novidades(conn, cfg, dias=2):
         core.gravar_config(conn, "ep_inicio", ep.agora())
     n = pedidos_recentes(conn, cfg, dias, cli=cli)
     q = perguntas_abertas(conn, cfg, cli)
-    return {"pedidos_novos": n, "perguntas_abertas": q}
+    f = conferir_full(conn, cfg, cli)
+    return {"pedidos_novos": n, "perguntas_abertas": q, "full_recebidos": f["recebidos"]}
