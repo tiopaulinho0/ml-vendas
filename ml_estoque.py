@@ -111,12 +111,14 @@ def item_para_anuncios(item, cli=None):
 
     vs = item.get("variations") or []
     if not vs:
-        return [{**base, **origem(item, item.get("available_quantity")), "chave": item["id"], "variacao_id": "",
+        return [{**base, **origem(item, item.get("available_quantity")), "vendidos": item.get("sold_quantity"),
+                 "chave": item["id"], "variacao_id": "",
                  "variacao_nome": None, "sku_ml": _sku_de(item)}]
     out = []
     for v in vs:
         nome = " / ".join(str(a.get("value_name")) for a in v.get("attribute_combinations") or [] if a.get("value_name"))
-        out.append({**base, **origem(v, v.get("available_quantity")), "chave": f"{item['id']}-{v['id']}",
+        out.append({**base, **origem(v, v.get("available_quantity")), "vendidos": v.get("sold_quantity"),
+                    "chave": f"{item['id']}-{v['id']}",
                     "variacao_id": str(v["id"]), "variacao_nome": nome or None, "sku_ml": _sku_de(v) or _sku_de(item)})
     return out
 
