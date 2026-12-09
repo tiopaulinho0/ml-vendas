@@ -552,3 +552,17 @@ def test_devolucao_e_cancelamento_depois_da_separacao_nao_voltam_estoque(conn):
     assert ep.saldos(conn)["POTE-500"] == 8
     assert ep.livres(conn)["POTE-500"] == 8
     assert "lance a entrada" in ep.eventos_desde(conn, 0)[-1]["texto"]
+
+
+def test_estado_manda_disponivel_e_livre_prontos(conn):
+    """A tela não refaz contas: o estado traz livre, reservado e disponível calculados aqui."""
+    _base(conn)
+    ep.aceitar_sugestoes(conn)
+    _pedido(8, "MLB1", qtd=3)
+    mle.processar_pedido(conn, CFG, 8)
+    e = ep.estado(conn)
+    assert e["reservas"]["POTE-500"] == 3 and e["livres"]["POTE-500"] == 7
+    a = next(x for x in e["anuncios"] if x["chave"] == "MLB1")
+    assert a["disponivel"] == a["disponivel_dep"] == 7
+    sem = [x for x in e["anuncios"] if not x["comp"]]
+    assert sem and all(x["disponivel"] is None for x in sem)

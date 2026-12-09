@@ -139,6 +139,8 @@ function aplicar(x) {
   for (const p of x.prateleiras) {
     (S.saldo[p.sku] = S.saldo[p.sku] || {})[p.deposito_id + "/" + p.codigo] = p.saldo;
   }
+  S.livre = x.livres || {};
+  S.reserva = x.reservas || {};
   S.listings = x.anuncios.map((a) => ({
     id: a.chave,
     item: a.item_id,
@@ -156,6 +158,8 @@ function aplicar(x) {
     img: a.thumbnail || "",
     vend: a.vendidos || 0,
     calc: a.calculado,
+    disp: a.disponivel ?? null,
+    dispDep: a.disponivel_dep ?? 0,
     sent: a.enviado,
     sentT: min(a.enviado_em),
     err: a.erro_envio,
@@ -227,7 +231,7 @@ function aplicar(x) {
   S.pronto = true;
 }
 
-/* ---------- regras de estoque (iguais às do servidor) ---------- */
+/* ---------- estoque: os números vêm prontos do servidor (estoque.py); a tela só mostra ---------- */
 const L = (id) => S.listings.find((l) => l.id === id),
   SKU = (id) => S.skus.find((s) => s.sku === id),
   LI = (item) => S.listings.find((l) => l.item === item);
@@ -241,28 +245,19 @@ const shelfOf = (dep, sku) =>
   S.addrs.find((a) => depOf(a) === String(dep) && S.saldo[sku]?.[a] !== undefined);
 const qtyIn = (sku) => S.addrs.reduce((t, a) => t + (S.saldo[sku]?.[a] || 0), 0);
 const open = (o) => o.st === "venda" || o.st === "nf";
-function reserved(sku) {
-  let r = 0;
-  for (const o of S.orders)
-    if (open(o) && !o.full) {
-      const l = L(o.lid);
-      if (l) for (const c of l.comp) if (c.sku === sku) r += c.u * o.qtd;
-    }
-  return r;
-}
-const free = (sku) => qtyIn(sku) - reserved(sku);
+// reservado e livre por SKU: calculados no servidor (reservas/livres)
+const reserved = (sku) => S.reserva[sku] || 0;
+const free = (sku) => (sku in S.livre ? S.livre[sku] : qtyIn(sku));
 const fullQ = (l) => Math.max(0, l.qml || 0);
 const temFull = (l) => l.loc === "full" || l.loc === "misto",
   temDep = (l) => l.loc !== "full";
 const LOCN = { dep: "Depósito", full: "Full ML", misto: "Full + depósito" };
-function depAvail(l) {
-  if (!l.comp.length || !temDep(l)) return 0;
-  return Math.max(0, Math.min(...l.comp.map((c) => Math.floor(Math.max(0, free(c.sku)) / c.u))));
-}
-function avail(l) {
-  if (!l.comp.length) return null;
-  return (temFull(l) ? fullQ(l) : 0) + depAvail(l);
-}
+// disponível do anúncio: calculado no servidor (disponivel / disponivel_dep)
+const depAvail = (l) => (l.comp.length ? l.dispDep : 0);
+const avail = (l) => (l.comp.length ? l.disp : null);
+// simulação para uma composição ainda não salva (formulário e sugestões): menor floor(livre ÷ unidades)
+const porComp = (comp) =>
+  comp.length ? Math.max(0, Math.min(...comp.map((c) => Math.floor(Math.max(0, free(c.sku)) / c.u)))) : null;
 const isKit = (l) => l.comp.length > 1 || l.comp.some((c) => c.u > 1);
 const usedBy = (sku) => S.listings.filter((l) => l.comp.some((c) => c.sku === sku));
 const transit = (l) =>
@@ -272,6 +267,7 @@ const inFull = (sku) =>
     const c = l.comp.find((c) => c.sku === sku);
     return t + (c ? c.u * (fullQ(l) + transit(l)) : 0);
   }, 0);
+// prévia do que sai de cada prateleira num envio ao Full (o servidor refaz e decide ao registrar)
 function pick(comp, mult) {
   const picks = [];
   for (const c of comp) {

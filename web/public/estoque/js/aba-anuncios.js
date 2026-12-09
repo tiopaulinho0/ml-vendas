@@ -49,7 +49,7 @@ function renderAnuncios() {
     pi.rows
       .map((l) => {
         const s = l.sug || [],
-          v = s.length ? Math.min(...s.map((c) => Math.floor(Math.max(0, free(c.sku)) / c.u))) : null;
+          v = porComp(s);
         return `<div class="it"><div class="r">${thumb(l)}${chip(l.ch)}<b>${mlLink(l)}</b><span>${esc(l.tit)}</span>${vendTxt(l)}${temFull(l) ? `<span class="chip full">${l.loc === "misto" ? "Full + depósito" : "Full"}</span>` : ""}<span class="conf ${l.conf || "baixa"}">${CONF[l.conf || "baixa"]}</span>${l.skuMl ? `<span class="note" style="margin:0">SKU no ML: ${esc(l.skuMl)}</span>` : ""}<span class="note" style="margin:0 0 0 auto">${l.novo ? "chegou " + quando(l.T) + " pelo aviso do ML" : "importado"}</span></div>
   <div>Sugestão: ${sugTxt(s)}${v !== null ? ` → disponível <b class="px">${v}</b>` : ""}</div><div class="acts">${s.length ? `<button class="sm" data-acc="${esc(l.id)}">Aceitar sugestão</button>` : ""}<button class="ghost sm" data-ed="${esc(l.id)}">${s.length ? "Ajustar" : "Vincular manualmente"}</button><button class="ghost sm" data-np="${esc(l.id)}">Criar produto novo</button><button class="ghost sm" data-desc="${esc(l.id)}" title="Tira da lista. Ele volta na próxima importação">Descartar</button></div></div>`;
       })
@@ -122,7 +122,7 @@ function preview() {
   }
   const le = L(editing);
   if (le && le.loc === "misto") {
-    const d = avail({ comp, loc: "dep" });
+    const d = porComp(comp);
     $("#lPrev").innerHTML =
       `Full + depósito: <b class="px" style="font-size:18px">${fullQ(le) + d}</b> disponível (${fullQ(le)} no Full, informado pelo ML, + ${d} do depósito). Ao ML o app envia só a parte do depósito.`;
     return;
@@ -133,7 +133,7 @@ function preview() {
     return;
   }
   $("#lPrev").innerHTML =
-    `Disponível calculado agora: <b class="px" style="font-size:18px">${avail({ comp, loc: "dep" })}</b> (${comp.map((c) => `${Math.max(0, free(c.sku))} ${esc(c.sku)} ÷ ${c.u} = ${Math.max(0, Math.floor(Math.max(0, free(c.sku)) / c.u))}`).join(" · ")})`;
+    `Disponível calculado agora: <b class="px" style="font-size:18px">${porComp(comp)}</b> (${comp.map((c) => `${Math.max(0, free(c.sku))} ${esc(c.sku)} ÷ ${c.u} = ${Math.max(0, Math.floor(Math.max(0, free(c.sku)) / c.u))}`).join(" · ")})`;
 }
 function newForm() {
   npShow(false);

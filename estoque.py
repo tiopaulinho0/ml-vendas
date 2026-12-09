@@ -991,10 +991,17 @@ def estado(conn):
     for r in _linhas(conn, "SELECT chave, SUM(qtd) AS n FROM ep_pedidos WHERE conta_id=? AND criado_em >= ? AND "
                            "etapa<>'cancelada' GROUP BY chave", (conn.conta, iso(datetime.now(timezone.utc) - timedelta(days=7)))):
         vendas7[r["chave"]] = int(r["n"] or 0)
+    # o disponível e o livre vão prontos: a tela só mostra, não refaz as contas
+    anuncs = anuncios(conn)
+    por_chave = {a["chave"]: a for a in anuncs}
+    livre, reserv = livres(conn, por_chave), reservas(conn, por_chave)
+    for a in anuncs:
+        a["disponivel"], a["disponivel_dep"] = disponivel(a, livre), disponivel_dep(a, livre)
     return {
         "agora": agora(),
         "depositos": depositos(conn), "produtos": produtos(conn), "prateleiras": prateleiras(conn),
-        "anuncios": anuncios(conn), "pedidos": pedidos, "envios_full": envios, "perguntas": perguntas,
+        "livres": livre, "reservas": reserv,
+        "anuncios": anuncs, "pedidos": pedidos, "envios_full": envios, "perguntas": perguntas,
         "movimentos": movs, "eventos": evs, "ultimo_evento": (ultimo or {}).get("m") or 0,
         "impacto": _j(config(conn, "ep_impacto"), None),
         "config": {"corte_ml": config(conn, "ep_corte_ml", ""), "sync_ativo": sync_ativo(conn)},
