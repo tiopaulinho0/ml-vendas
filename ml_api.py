@@ -142,13 +142,17 @@ class Cliente:
     def get(self, caminho, params=None, headers=None):
         return self._pedir("GET", caminho, params=params, headers=headers)
 
+    def get_versao(self, caminho):
+        """GET que devolve também o cabeçalho x-version (exigido pelo PUT de estoque por local do ML)."""
+        return self._pedir("GET", caminho, com_versao=True)
+
     def post(self, caminho, corpo, headers=None):
         return self._pedir("POST", caminho, corpo=corpo, headers=headers)
 
     def put(self, caminho, corpo, headers=None):
         return self._pedir("PUT", caminho, corpo=corpo, headers=headers)
 
-    def _pedir(self, metodo, caminho, params=None, corpo=None, headers=None):
+    def _pedir(self, metodo, caminho, params=None, corpo=None, headers=None, com_versao=False):
         for tentativa in range(4):
             h = {"Authorization": f"Bearer {_access_token(self.conn, self.cfg)}", **(headers or {})}
             r = self.s.request(metodo, f"{API}{caminho}", params=params, json=corpo, headers=h, timeout=30)
@@ -161,12 +165,13 @@ class Cliente:
                     t["expira"] = 0
                     core.gravar_config(self.conn, TOKENS, json.dumps(t))
                 continue
-            if r.status_code not in (200, 201):
+            if r.status_code not in (200, 201, 204):
                 raise ErroML(f"Erro {r.status_code} em {caminho}: {r.text[:300]}")
             try:
-                return r.json()
+                dados = r.json() if r.content else {}
             except ValueError:
-                return {}
+                dados = {}
+            return (dados, r.headers.get("x-version")) if com_versao else dados
         raise ErroML(f"O Mercado Livre não respondeu em {caminho}. Tente de novo em alguns minutos.")
 
 

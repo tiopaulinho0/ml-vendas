@@ -6,7 +6,9 @@ Regras do domínio
 - Cada anúncio tem uma composição: lista de (SKU, unidades por venda). Ex.: kit de 2 potes = 2× POTE-500.
 - Disponível do anúncio (depósito próprio) = menor valor de floor(livre do SKU ÷ unidades por venda),
   em que livre = soma das prateleiras de todos os depósitos − unidades reservadas por pedidos abertos.
-- Anúncio no Full: o disponível é o saldo que o próprio Mercado Livre informa (contado por anúncio).
+- Origem do anúncio (vem do ML): 'dep' (só depósito), 'full' (só Full) ou 'misto' (Full + depósito ao mesmo tempo).
+  No Full o saldo é o que o próprio Mercado Livre informa (contado por anúncio); a parte do depósito é calculada
+  pela composição. Disponível do misto = Full (ML) + depósito (calculado); ao ML o app só envia a parte do depósito.
 - Fluxo do pedido: venda → aguardando NF → em separação → enviado. O estoque é reservado na venda e
   baixado das prateleiras quando o pedido entra em separação.
 
@@ -22,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import core
 
-VERSAO = 2
+VERSAO = 3
 BRT = timezone(timedelta(hours=-3))
 ETAPAS = ("venda", "nf", "sep", "env")
 ABERTAS = ("venda", "nf")          # reservam estoque
@@ -78,7 +80,8 @@ def _schema(pg):
 
 # colunas que chegaram depois da primeira versão (tabela, coluna, tipo)
 _COLUNAS_NOVAS = [("ep_anuncios", "inventory_id", "TEXT"), ("ep_envios_full", "recebido_qtd", "INTEGER"),
-                  ("ep_envios_full", "inbound_id", "TEXT")]
+                  ("ep_envios_full", "inbound_id", "TEXT"), ("ep_anuncios", "up_id", "TEXT"),
+                  ("ep_anuncios", "qtd_dep_ml", "INTEGER")]
 
 
 def garantir(conn):
@@ -226,13 +229,34 @@ def reservas(conn, anuncs=None):
     return r
 
 
+def no_full(a):
+    return a["origem"] in ("full", "misto")
+
+
+def no_deposito(a):
+    return a["origem"] in ("dep", "misto")
+
+
+def disponivel_dep(a, livre):
+    """Parte do depósito: menor floor(livre do SKU ÷ unidades por venda). None sem composição ou se só Full."""
+    if not a["comp"] or not no_deposito(a):
+        return None
+    return max(0, min(math.floor(max(0, livre.get(c["sku"], 0)) / int(c["u"])) for c in a["comp"]))
+
+
 def disponivel(a, livre):
-    """Disponível de um anúncio. None se ainda não tem composição."""
+    """Disponível total do anúncio (Full informado pelo ML + depósito calculado). None se ainda não tem composição."""
     if not a["comp"]:
         return None
-    if a["origem"] == "full":
-        return max(0, int(a.get("qtd_ml") or 0))
-    return max(0, min(math.floor(max(0, livre.get(c["sku"], 0)) / int(c["u"])) for c in a["comp"]))
+    full = max(0, int(a.get("qtd_ml") or 0)) if no_full(a) else 0
+    return full + (disponivel_dep(a, livre) or 0)
+
+
+def a_enviar(a, livre):
+    """O que o app manda ao ML: a parte do depósito (no 'full' não manda nada; guarda o saldo do Full)."""
+    if not a["comp"]:
+        return None
+    return disponivel_dep(a, livre) if no_deposito(a) else max(0, int(a.get("qtd_ml") or 0))
 
 
 def livres(conn, anuncs=None):
@@ -250,12 +274,12 @@ def recalcular(conn, causa=None):
     livre = livres(conn, anuncs)
     mudancas = []
     for a in anuncs.values():
-        v = disponivel(a, livre)
+        v, env = disponivel(a, livre), a_enviar(a, livre)
         if v is None or a["status"] == "closed":
             continue
-        if v != a["calculado"]:
-            mudancas.append({"chave": a["chave"], "antes": a["calculado"], "depois": v})
-            conn.execute("UPDATE ep_anuncios SET calculado=? WHERE conta_id=? AND chave=?", (v, conn.conta, a["chave"]))
+        if env != a["calculado"]:
+            mudancas.append({"chave": a["chave"], "antes": a["calculado"], "depois": env})
+            conn.execute("UPDATE ep_anuncios SET calculado=? WHERE conta_id=? AND chave=?", (env, conn.conta, a["chave"]))
         alerta = "rupt" if v == 0 else "baixo" if v <= 2 else ""
         if alerta != a["alerta"]:
             conn.execute("UPDATE ep_anuncios SET alerta=? WHERE conta_id=? AND chave=?", (alerta, conn.conta, a["chave"]))
@@ -270,8 +294,8 @@ def recalcular(conn, causa=None):
 
 
 def pendentes_envio(conn):
-    """Anúncios do depósito próprio cujo disponível calculado ainda não foi enviado ao Mercado Livre."""
-    return [a for a in anuncios(conn) if a["comp"] and a["origem"] == "dep" and a["status"] != "closed"
+    """Anúncios com parte no depósito cujo disponível calculado ainda não foi enviado ao Mercado Livre."""
+    return [a for a in anuncios(conn) if a["comp"] and no_deposito(a) and a["status"] != "closed"
             and a["calculado"] is not None and a["calculado"] != a["enviado"]]
 
 
@@ -551,12 +575,6 @@ def descartar_pendentes(conn):
     return n
 
 
-def marcar_full(conn, chave):
-    """O anúncio passa a ser do Full (o estoque dele é o que o ML informa)."""
-    conn.execute("UPDATE ep_anuncios SET origem='full' WHERE conta_id=? AND chave=?", (conn.conta, chave))
-    conn.commit()
-
-
 def aceitar_sugestoes(conn, so_alta=True):
     n = 0
     for a in anuncios(conn):
@@ -576,24 +594,21 @@ def gravar_anuncio_ml(conn, d, origem_evento=None):
     atual = _uma(conn, "SELECT chave, composicao, origem FROM ep_anuncios WHERE conta_id=? AND chave=?",
                  (conn.conta, d["chave"]))
     if atual:
-        # a origem (Full ou depósito) segue o ML. Se o cadastro do item não indica Full, mas o ML despachou
-        # vendas dele pelo Full nos últimos 30 dias, ele continua no Full.
-        if atual["origem"] == "full" and d["origem"] != "full" and _uma(
-                conn, "SELECT id FROM ep_pedidos WHERE conta_id=? AND chave=? AND full_ml=1 AND criado_em>=?",
-                (conn.conta, d["chave"], iso(datetime.now(timezone.utc) - timedelta(days=30)))):
-            d = {**d, "origem": "full"}
+        # a origem (depósito, Full ou os dois) segue o ML
         conn.execute("UPDATE ep_anuncios SET titulo=?, variacao_nome=?, sku_ml=?, origem=?, status=?, qtd_ml=?, "
-                     "thumbnail=?, permalink=?, inventory_id=?, atualizado_em=? WHERE conta_id=? AND chave=?",
+                     "thumbnail=?, permalink=?, inventory_id=?, up_id=?, qtd_dep_ml=?, atualizado_em=? WHERE conta_id=? AND chave=?",
                      (d["titulo"], d.get("variacao_nome"), d.get("sku_ml"), d["origem"], d.get("status"), d.get("qtd_ml"),
-                      d.get("thumbnail"), d.get("permalink"), d.get("inventory_id"), agora(), conn.conta, d["chave"]))
+                      d.get("thumbnail"), d.get("permalink"), d.get("inventory_id"), d.get("up_id"), d.get("qtd_dep_ml"),
+                      agora(), conn.conta, d["chave"]))
         return False
     comp, conf = sugerir(f"{d['titulo']} {d.get('variacao_nome') or ''}", produtos(conn), d.get("sku_ml"))
     conn.execute("INSERT INTO ep_anuncios(conta_id, chave, item_id, variacao_id, titulo, variacao_nome, sku_ml, origem, "
-                 "status, qtd_ml, sugestao, confianca, novo, chegou_em, thumbnail, permalink, atualizado_em, inventory_id) "
-                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 "status, qtd_ml, sugestao, confianca, novo, chegou_em, thumbnail, permalink, atualizado_em, inventory_id, "
+                 "up_id, qtd_dep_ml) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                  (conn.conta, d["chave"], d["item_id"], d.get("variacao_id") or "", d["titulo"], d.get("variacao_nome"),
                   d.get("sku_ml"), d["origem"], d.get("status"), d.get("qtd_ml"), json.dumps(comp), conf,
-                  1 if origem_evento else 0, agora(), d.get("thumbnail"), d.get("permalink"), agora(), d.get("inventory_id")))
+                  1 if origem_evento else 0, agora(), d.get("thumbnail"), d.get("permalink"), agora(), d.get("inventory_id"),
+                  d.get("up_id"), d.get("qtd_dep_ml")))
     if origem_evento:
         evento(conn, "anuncio_novo", f"Anúncio novo no Mercado Livre: {d['chave']} “{d['titulo']}”. Cadastre os itens que compõem",
                {"chave": d["chave"]}, origem_evento)
@@ -733,8 +748,8 @@ def criar_envio_full(conn, chave, qtd):
     _travar(conn)
     anuncs = {a["chave"]: a for a in anuncios(conn)}
     a = anuncs.get(chave)
-    if not a or a["origem"] != "full":
-        raise ErroEstoque("Escolha um anúncio Full")
+    if not a or not no_full(a):
+        raise ErroEstoque("Escolha um anúncio que vende pelo Full")
     if not a["comp"]:
         raise ErroEstoque("Esse anúncio não tem produtos vinculados")
     livre = livres(conn, anuncs)
