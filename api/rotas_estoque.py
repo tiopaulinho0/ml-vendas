@@ -204,6 +204,14 @@ def montar(app, usuario, banco, cfg_ml):
             raise HTTPException(409, "Conecte o Mercado Livre na tela Integrações do painel primeiro.")
         return _erro(lambda: mle.diagnostico_item(conn, cfg, item_id))
 
+    @r.get("/diagnostico/pedido/{order_id}")
+    def diagnostico_pedido(order_id: str, conn=Depends(con)):
+        """Mostra o que o ML informa do envio de um pedido (status, prazo), para conferir o prazo de envio."""
+        cfg = cfg_ml()
+        if not cfg or not ml_api.tokens(conn):
+            raise HTTPException(409, "Conecte o Mercado Livre na tela Integrações do painel primeiro.")
+        return _erro(lambda: mle.diagnostico_pedido(conn, cfg, order_id))
+
     @r.post("/pedidos/etapa")
     def etapa(d: Etapa, conn=Depends(con)):
         _erro(lambda: ep.mudar_etapa(conn, d.id, d.etapa))

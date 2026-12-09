@@ -72,9 +72,14 @@ def _locais(cli, up_id):
     if not r or not isinstance(r.get("locations"), list):
         return None
     full = [x for x in r["locations"] if x.get("type") == "meli_facility"]
-    dep = [x for x in r["locations"] if x.get("type") != "meli_facility"]
+    dep = [x for x in r["locations"] if x.get("type") in ("selling_address", "seller_warehouse")]
     soma = lambda xs: sum(int(x.get("quantity") or 0) for x in xs) if xs else None  # noqa: E731
-    return {"full": soma(full), "dep": soma(dep)}
+    # local do depósito para o envio: selling_address (Flex) ou seller_warehouse (multi-origem, por loja)
+    local = None
+    if dep:
+        d0 = dep[0]
+        local = {"tipo": d0["type"], "store_id": d0.get("store_id"), "network_node_id": d0.get("network_node_id")}
+    return {"full": soma(full), "dep": soma(dep), "local": local}
 
 
 def item_para_anuncios(item, cli=None):
@@ -97,12 +102,14 @@ def item_para_anuncios(item, cli=None):
         up = obj.get("user_product_id") or (None if obj is item else item.get("user_product_id"))
         loc = _locais(cli, up)
         if loc and (loc["full"] is not None or loc["dep"] is not None):
-            tem_full, tem_dep = loc["full"] is not None, loc["dep"] is not None
+            # o ML lista o centro do Full mesmo para anúncio que nunca mandou nada: só conta com saldo ou logística Full
+            q_inv = _saldo_inventario(cli, inv) if loc["full"] is not None else None
+            tem_full = loc["full"] is not None and (full_item or (loc["full"] or 0) > 0 or (q_inv or 0) > 0)
+            tem_dep = loc["dep"] is not None
             o = "misto" if tem_full and tem_dep else "full" if tem_full else "dep"
-            q_full = _saldo_inventario(cli, inv) if tem_full else None
-            q_full = loc["full"] if q_full is None else q_full
+            q_full = loc["full"] if q_inv is None else q_inv
             return {"origem": o, "qtd_ml": q_full if tem_full else loc["dep"], "qtd_dep_ml": loc["dep"],
-                    "inventory_id": inv, "up_id": up}
+                    "inventory_id": inv, "up_id": up, "dep_local": json.dumps(loc["local"]) if loc["local"] else None}
         if full_item:
             q_full = _saldo_inventario(cli, inv)
             return {"origem": "misto" if flex else "full", "qtd_ml": qtd if q_full is None else q_full,
@@ -137,6 +144,23 @@ def diagnostico_item(conn, cfg, item_id):
                      "shipping_tags": (item.get("shipping") or {}).get("tags"), "tags": item.get("tags")},
             "variacoes": [resumo(v) for v in item.get("variations") or []],
             "no_app": item_para_anuncios(item, cli) if item else []}
+
+
+def diagnostico_pedido(conn, cfg, order_id):
+    cli = ml_api.Cliente(conn, cfg)
+    order = _get_ou_none(cli, f"/orders/{order_id}") or {}
+    sid = (order.get("shipping") or {}).get("id")
+
+    def tenta(caminho, headers=None):
+        try:
+            return cli.get(caminho, None, headers)
+        except ErroML as e:
+            return {"erro": str(e)[:300]}
+    return {"status": order.get("status"), "shipping": order.get("shipping"), "tags": order.get("tags"),
+            "envio": tenta(f"/shipments/{sid}") if sid else None,
+            "envio_formato_novo": tenta(f"/shipments/{sid}", {"x-format-new": "true"}) if sid else None,
+            "lead_time": tenta(f"/shipments/{sid}/lead_time") if sid else None,
+            "sla": tenta(f"/shipments/{sid}/sla") if sid else None}
 
 
 def _gravar_item(conn, item, origem_evento=None, cli=None):
@@ -274,6 +298,8 @@ def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=
     inicio = ep.config(conn, "ep_inicio")
     sid = (order.get("shipping") or {}).get("id")
     ship = _get_ou_none(cli, f"/shipments/{sid}") if sid else None
+    if sid and not ship:
+        ship = _get_ou_none(cli, f"/shipments/{sid}", None, {"x-format-new": "true"})
     if ship and not ship.get("logistic_type"):
         ship["logistic_type"] = (ship.get("logistic") or {}).get("type")
     etapa = etapa_do_pedido(order, ship)
@@ -388,16 +414,26 @@ def enviar_disponivel(conn, cfg, limite=MAX_ENVIOS_POR_VEZ):
     cli = ml_api.Cliente(conn, cfg)
     enviados, erros, feitos = [], [], 0
     # anúncio misto (Full + depósito): só a parte do depósito, no local selling_address do user_product
-    for a in [x for x in pend if x["origem"] == "misto"]:
+    pelo_up = [x for x in pend if x["origem"] == "misto" or (x.get("up_id") and x.get("dep_local"))]
+    for a in pelo_up:
         if feitos >= limite:
             break
         feitos += 1
         try:
             if not a.get("up_id"):
                 raise ErroML("anúncio sem user_product_id no ML; importe os anúncios de novo")
-            _, versao = cli.get_versao(f"/user-products/{a['up_id']}/stock")
-            cli.put(f"/user-products/{a['up_id']}/stock/type/selling_address", {"quantity": int(a["calculado"])},
-                    headers={"x-version": str(versao)} if versao else None)
+            atual, versao = cli.get_versao(f"/user-products/{a['up_id']}/stock")
+            locs = [x for x in (atual or {}).get("locations") or [] if x.get("type") in ("selling_address", "seller_warehouse")]
+            h = {"x-version": str(versao)} if versao else None
+            if locs and locs[0]["type"] == "seller_warehouse":
+                # multi-origem: a parte do depósito vai para a primeira loja; as outras ficam como estão
+                corpo = [{"store_id": x.get("store_id"), "network_node_id": x.get("network_node_id"),
+                          "quantity": int(a["calculado"]) if i == 0 else int(x.get("quantity") or 0)}
+                         for i, x in enumerate(locs)]
+                cli.put(f"/user-products/{a['up_id']}/stock/type/seller_warehouse", {"locations": corpo}, headers=h)
+            else:
+                cli.put(f"/user-products/{a['up_id']}/stock/type/selling_address", {"quantity": int(a["calculado"])},
+                        headers=h)
             conn.execute("UPDATE ep_anuncios SET enviado=?, enviado_em=?, erro_envio=NULL, qtd_dep_ml=? WHERE conta_id=? "
                          "AND chave=?", (a["calculado"], ep.agora(), a["calculado"], conn.conta, a["chave"]))
             enviados.append(f"{a['chave']} = {a['calculado']} no depósito")
@@ -405,9 +441,10 @@ def enviar_disponivel(conn, cfg, limite=MAX_ENVIOS_POR_VEZ):
             conn.execute("UPDATE ep_anuncios SET erro_envio=? WHERE conta_id=? AND chave=?", (str(e)[:300], conn.conta, a["chave"]))
             erros.append(a["chave"])
         conn.commit()
+    ja = {a["chave"] for a in pelo_up}
     por_item = {}
     for a in pend:
-        if a["origem"] == "dep":
+        if a["origem"] == "dep" and a["chave"] not in ja:
             por_item.setdefault(a["item_id"], []).append(a)
     todos = {a["chave"]: a for a in ep.anuncios(conn)}
     for item_id, lista in por_item.items():

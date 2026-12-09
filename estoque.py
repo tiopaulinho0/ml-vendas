@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import core
 
-VERSAO = 4
+VERSAO = 5
 BRT = timezone(timedelta(hours=-3))
 ETAPAS = ("venda", "nf", "sep", "env")
 ABERTAS = ("venda", "nf")          # reservam estoque
@@ -81,7 +81,8 @@ def _schema(pg):
 # colunas que chegaram depois da primeira versão (tabela, coluna, tipo)
 _COLUNAS_NOVAS = [("ep_anuncios", "inventory_id", "TEXT"), ("ep_envios_full", "recebido_qtd", "INTEGER"),
                   ("ep_envios_full", "inbound_id", "TEXT"), ("ep_anuncios", "up_id", "TEXT"),
-                  ("ep_anuncios", "qtd_dep_ml", "INTEGER"), ("ep_anuncios", "vendidos", "INTEGER")]
+                  ("ep_anuncios", "qtd_dep_ml", "INTEGER"), ("ep_anuncios", "vendidos", "INTEGER"),
+                  ("ep_anuncios", "dep_local", "TEXT")]
 
 
 def garantir(conn):
@@ -596,20 +597,20 @@ def gravar_anuncio_ml(conn, d, origem_evento=None):
     if atual:
         # a origem (depósito, Full ou os dois) segue o ML
         conn.execute("UPDATE ep_anuncios SET titulo=?, variacao_nome=?, sku_ml=?, origem=?, status=?, qtd_ml=?, "
-                     "thumbnail=?, permalink=?, inventory_id=?, up_id=?, qtd_dep_ml=?, vendidos=?, atualizado_em=? "
+                     "thumbnail=?, permalink=?, inventory_id=?, up_id=?, qtd_dep_ml=?, vendidos=?, dep_local=?, atualizado_em=? "
                      "WHERE conta_id=? AND chave=?",
                      (d["titulo"], d.get("variacao_nome"), d.get("sku_ml"), d["origem"], d.get("status"), d.get("qtd_ml"),
                       d.get("thumbnail"), d.get("permalink"), d.get("inventory_id"), d.get("up_id"), d.get("qtd_dep_ml"),
-                      d.get("vendidos"), agora(), conn.conta, d["chave"]))
+                      d.get("vendidos"), d.get("dep_local"), agora(), conn.conta, d["chave"]))
         return False
     comp, conf = sugerir(f"{d['titulo']} {d.get('variacao_nome') or ''}", produtos(conn), d.get("sku_ml"))
     conn.execute("INSERT INTO ep_anuncios(conta_id, chave, item_id, variacao_id, titulo, variacao_nome, sku_ml, origem, "
                  "status, qtd_ml, sugestao, confianca, novo, chegou_em, thumbnail, permalink, atualizado_em, inventory_id, "
-                 "up_id, qtd_dep_ml, vendidos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 "up_id, qtd_dep_ml, vendidos, dep_local) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                  (conn.conta, d["chave"], d["item_id"], d.get("variacao_id") or "", d["titulo"], d.get("variacao_nome"),
                   d.get("sku_ml"), d["origem"], d.get("status"), d.get("qtd_ml"), json.dumps(comp), conf,
                   1 if origem_evento else 0, agora(), d.get("thumbnail"), d.get("permalink"), agora(), d.get("inventory_id"),
-                  d.get("up_id"), d.get("qtd_dep_ml"), d.get("vendidos")))
+                  d.get("up_id"), d.get("qtd_dep_ml"), d.get("vendidos"), d.get("dep_local")))
     if origem_evento:
         evento(conn, "anuncio_novo", f"Anúncio novo no Mercado Livre: {d['chave']} “{d['titulo']}”. Cadastre os itens que compõem",
                {"chave": d["chave"]}, origem_evento)
