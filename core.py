@@ -59,7 +59,11 @@ def _schema(pg):
             "CONSTRAINT publicidade_conta_mes_sku_key UNIQUE(conta_id, mes, sku));\n"
             f"CREATE TABLE IF NOT EXISTS impostos(id {pk}, conta_id {c}, vigencia_inicio TEXT NOT NULL, "  # AAAA-MM-DD
             f"aliquota {real} NOT NULL, criado_em TEXT NOT NULL, "
-            "CONSTRAINT impostos_conta_vigencia_key UNIQUE(conta_id, vigencia_inicio));")
+            "CONSTRAINT impostos_conta_vigencia_key UNIQUE(conta_id, vigencia_inicio));\n"
+            # detalhes de cada venda cancelada/devolvida consultados no Mercado Livre (tabela nova, só acrescenta)
+            f"CREATE TABLE IF NOT EXISTS motivos_ml(conta_id {c}, venda TEXT NOT NULL, categoria TEXT NOT NULL, "
+            "detalhe TEXT, fatos TEXT, aberto INTEGER NOT NULL DEFAULT 0, atualizado_em TEXT NOT NULL, "
+            "CONSTRAINT motivos_ml_pkey PRIMARY KEY(conta_id, venda));")
 
 
 TABELAS_DA_CONTA = ("vendas", "custos", "publicidade", "impostos", "config")
@@ -259,7 +263,7 @@ class Banco:
         cx.commit()
 
 
-VERSAO_TABELAS = 6  # aumente sempre que mudar _schema / criar_tabelas
+VERSAO_TABELAS = 7  # aumente sempre que mudar _schema / criar_tabelas
 
 
 def garantir_tabelas(conn):
@@ -486,6 +490,131 @@ def gravar_config(conn, chave, valor):
 def apagar_config(conn, chave):
     conn.execute("DELETE FROM config WHERE conta_id=? AND chave=?", (conn.conta, chave))
     conn.commit()
+
+
+# --------------------------------------------------------------------------- motivo dos cancelamentos
+CATEGORIAS = ["Cancelada antes da entrega", "Devolvida pelo cliente", "Problema na entrega",
+              "Defeito no produto", "Outros"]
+ANTES, DEVOLVIDA, ENTREGA, DEFEITO, OUTROS = CATEGORIAS
+
+_PALAVRAS = [  # (categoria, trechos) na ordem em que são testados
+    (DEFEITO, ("defeito", "defeituos", "danificad", "quebrad", "avariad", "não funciona", "nao funciona",
+               "diferente do anúncio", "incomplet", "produto trocado", "produto errado")),
+    (ENTREGA, ("não entregue", "nao entregue", "não recebi", "nao recebi", "não recebeu", "não chegou",
+               "nao chegou", "extravi", "perdid", "roubad", "atras", "endereço", "envio", "transport",
+               "remetente", "não retirad")),
+    (DEVOLVIDA, ("devolu", "devolv", "reclama", "mediaç", "mediac")),
+    (ANTES, ("cancel", "arrepend", "desist")),
+]
+_ARREPENDIMENTO = ("arrepend", "desist", "não gost", "nao gost", "não quer", "nao quer", "mudou de ideia",
+                   "não serve", "nao serve", "não precisa", "tamanho", "comprou por engano", "engano")
+
+
+def classificar_texto(texto):
+    """Categoria a partir só do texto do motivo/estado (planilha do ML), quando não há detalhes da API."""
+    t = str(texto or "").lower()
+    for cat, trechos in _PALAVRAS:
+        if any(x in t for x in trechos):
+            return cat
+    return OUTROS
+
+
+ENVIO_PROBLEMA = {"lost": "extraviado", "stolen": "roubado", "damaged": "danificado no transporte",
+                  "returning_to_sender": "voltando para o vendedor", "returned_to_sender": "devolvido ao vendedor",
+                  "returned": "devolvido ao vendedor", "refused_delivery": "recusado na entrega",
+                  "unclaimed": "não retirado pelo comprador", "delayed": "atrasado", "bad_address": "endereço errado",
+                  "receiver_absent": "comprador ausente", "not_visited": "não visitado", "claimed_me": "reclamação no envio"}
+DEVOLUCAO_STATUS = {"opened": "aberta", "shipped": "a caminho de volta", "delivered": "produto voltou para você",
+                    "closed": "finalizada", "not_delivered": "não chegou de volta", "cancelled": "cancelada",
+                    "failed": "falhou", "expired": "expirada", "pending": "pendente", "label_generated": "etiqueta gerada"}
+
+
+def _nome_motivo(c):
+    return (c.get("motivo_nome") or c.get("motivo_detalhe") or "").strip()
+
+
+def classificar(fatos, texto=None):
+    """(categoria, detalhe) de uma venda cancelada/devolvida, a partir dos dados do Mercado Livre.
+
+    fatos (o que ml_api.detalhes_venda junta): pedido {status, cancel {group, description, requested_by}},
+    envio {status, substatus}, reclamacoes [{tipo, motivo_id, motivo_nome, status}], devolucao {status}.
+    Ordem: reclamação de não recebido (PNR) > reclamação de defeito/diferente (PDD) > devolução >
+    problema no envio > cancelamento. Sem nada disso, usa o texto da planilha."""
+    f = fatos or {}
+    recl = f.get("reclamacoes") or []
+    envio = f.get("envio") or {}
+    ped = f.get("pedido") or {}
+    canc = ped.get("cancel") or {}
+    dev = f.get("devolucao")
+
+    pnr = [c for c in recl if str(c.get("motivo_id") or "").upper().startswith("PNR")]
+    if pnr:
+        return ENTREGA, "Reclamação: " + (_nome_motivo(pnr[0]) or "o comprador não recebeu o produto")
+    pdd = [c for c in recl if str(c.get("motivo_id") or "").upper().startswith("PDD")]
+    if pdd:
+        nome = _nome_motivo(pdd[0])
+        if any(x in nome.lower() for x in _ARREPENDIMENTO):
+            return DEVOLVIDA, "Devolução: " + nome
+        return DEFEITO, "Reclamação: " + (nome or "produto com defeito ou diferente do anúncio")
+    if dev or any(c.get("tipo") == "return" for c in recl):
+        st = DEVOLUCAO_STATUS.get(str((dev or {}).get("status") or ""), "")
+        return DEVOLVIDA, "Devolução" + (f" {st}" if st else " pelo comprador")
+    sub = str(envio.get("substatus") or "")
+    if sub in ENVIO_PROBLEMA:
+        return ENTREGA, f"Envio {ENVIO_PROBLEMA[sub]}"
+    if envio.get("status") == "not_delivered":
+        return ENTREGA, "Envio não entregue"
+    if str(canc.get("group") or "").lower() == "shipping":
+        return ENTREGA, "Cancelada por problema no envio" + (f": {canc['description']}" if canc.get("description") else "")
+    if ped.get("status") == "cancelled" or canc:
+        if envio.get("status") == "delivered":
+            return DEVOLVIDA, "Cancelada depois da entrega"
+        quem = {"buyer": "pelo comprador", "seller": "por você", "fraud": "por prevenção a fraude",
+                "mediator": "pela mediação do ML"}.get(str(canc.get("requested_by") or "").lower(), "")
+        desc = str(canc.get("description") or "").strip()
+        return ANTES, " ".join(x for x in ("Cancelada", quem) if x) + (f": {desc}" if desc else "")
+    if any(c.get("tipo") == "cancel_purchase" for c in recl):
+        return ANTES, "Cancelada pelo comprador"
+    if recl:
+        return OUTROS, "Mediação: " + (_nome_motivo(recl[0]) or "sem motivo informado")
+    return classificar_texto(texto), None
+
+
+def salvar_motivo_ml(conn, venda, categoria, detalhe, fatos, aberto=False):
+    import json
+    agora = datetime.now().isoformat(timespec="seconds")
+    conn.execute("INSERT INTO motivos_ml(conta_id, venda, categoria, detalhe, fatos, aberto, atualizado_em) "
+                 "VALUES(?,?,?,?,?,?,?) ON CONFLICT(conta_id, venda) DO UPDATE SET categoria=excluded.categoria, "
+                 "detalhe=excluded.detalhe, fatos=excluded.fatos, aberto=excluded.aberto, "
+                 "atualizado_em=excluded.atualizado_em",
+                 (conn.conta, str(venda), categoria, detalhe, json.dumps(fatos, ensure_ascii=False), int(bool(aberto)), agora))
+    conn.commit()
+
+
+def motivos_ml(conn):
+    """Detalhes já consultados no ML: DataFrame com venda, categoria, detalhe, aberto, atualizado_em."""
+    return conn.df("SELECT venda, categoria, detalhe, aberto, atualizado_em FROM motivos_ml WHERE conta_id=?",
+                   (conn.conta,))
+
+
+def vendas_sem_detalhe(conn, inicio=None, fim=None, horas_reconsulta=12):
+    """Vendas canceladas do período (mais recentes primeiro) que ainda não foram consultadas no ML,
+    ou cuja reclamação/devolução estava em aberto na última consulta (há mais de 'horas_reconsulta')."""
+    sql = "SELECT venda, MAX(data) AS data FROM vendas WHERE conta_id=? AND cancelada=1"
+    p = [conn.conta]
+    if inicio:
+        sql += " AND data >= ?"
+        p.append(f"{pd.Timestamp(inicio):%Y-%m-%d}")
+    if fim:
+        sql += " AND data < ?"
+        p.append(f"{pd.Timestamp(fim) + pd.Timedelta(days=1):%Y-%m-%d}")
+    v = conn.df(sql + " GROUP BY venda ORDER BY data DESC", tuple(p))
+    if v.empty:
+        return []
+    m = motivos_ml(conn)
+    limite = (datetime.now() - pd.Timedelta(hours=horas_reconsulta)).isoformat(timespec="seconds")
+    feitas = set(m.loc[(m["aberto"] == 0) | (m["atualizado_em"] > limite), "venda"]) if not m.empty else set()
+    return [x for x in v["venda"].astype(str) if x not in feitas]
 
 
 # --------------------------------------------------------------------------- custos

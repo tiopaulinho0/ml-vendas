@@ -421,47 +421,66 @@ def _reembolso_linha(r):
     return round(abs(float(reemb)), 2)
 
 
-def canceladas(conn, inicio, fim, busca=None, conta=1):
+def canceladas(conn, inicio, fim, busca=None, conta=1, categoria=None, motivo=None):
     """Vendas canceladas/devolvidas do período: motivo, data e quanto foi reembolsado ou perdido.
+
+    categoria = Cancelada antes da entrega, Devolvida pelo cliente, Problema na entrega, Defeito no produto
+    ou Outros. Vem dos detalhes consultados no ML (motivos_ml); sem eles, do texto da planilha.
+    'categoria' e 'motivo' filtram as linhas; 'categorias' traz a contagem de todas, para o filtro.
 
     valor_venda = quanto o comprador pagou pelos produtos; reembolsado = o que o ML devolveu a ele;
     perdido = o que saiu do seu bolso (Total do ML negativo: frete, tarifas não devolvidas)."""
     d = Dados(conn, conta)
     v = d.v
-    vazio = {"vazio": True, "linhas": [], "motivos": [], "resumo": {}}
+    vazio = {"vazio": True, "linhas": [], "motivos": [], "categorias": [], "resumo": {}}
     if v.empty:
         return vazio
     a, b = pd.Timestamp(inicio), pd.Timestamp(fim)
     v = v[v["cancelada"] & (v["dia"] >= a) & (v["dia"] <= b)]
-    if busca:
-        t = str(busca).strip().lower()
-        mot = v["motivo"].fillna(v["estado"]).fillna("").astype(str).str.lower()
-        v = v[v["venda"].astype(str).str.contains(t, regex=False)
-              | v["sku"].str.lower().str.contains(t, regex=False)
-              | v["titulo"].fillna("").str.lower().str.contains(t, regex=False)
-              | mot.str.contains(t, regex=False)]
+    ml = core.motivos_ml(conn)
+    ml = {str(r.venda): r for r in ml.itertuples()} if not ml.empty else {}
     v = v.sort_values("data_dt", ascending=False)
     fotos = _fotos(conn, d)
     linhas = []
     for r in v.to_dict("records"):
         reemb = _reembolso_linha(r)
         total = float(r.get("total") or 0)
-        motivo = r.get("motivo")
-        if not isinstance(motivo, str) or not motivo.strip():
-            motivo = (r.get("estado") or "").strip() or "Motivo não informado"
+        original = r.get("motivo")
+        if not isinstance(original, str) or not original.strip():
+            original = (r.get("estado") or "").strip() or "Motivo não informado"
+        info = ml.get(str(r["venda"]))
+        if info is not None:
+            cat, mot = info.categoria, (info.detalhe or original)
+        else:
+            cat, mot = core.classificar_texto(f"{original} {r.get('estado') or ''}"), original
         linhas.append({
             "data": r["data_dt"].strftime("%Y-%m-%dT%H:%M"), "venda": str(r["venda"]), "pacote": r.get("pacote") or None,
             "sku": r["sku"], "nome": d.nomes.get(r["sku"]) or r.get("titulo"), "foto": fotos.get(r["sku"]),
-            "unidades": int(r["unidades"]), "motivo": motivo,
+            "unidades": int(r["unidades"]), "categoria": cat, "motivo": mot,
+            "motivo_planilha": original if original != mot else None, "detalhado_ml": info is not None,
             "valor_venda": round(max(float(r.get("receita") or 0), reemb), 2), "reembolsado": reemb,
             "perdido": round(max(-total, 0.0), 2), "resultado": round(total, 2), "origem": r.get("origem") or "excel"})
+    if busca:
+        t = str(busca).strip().lower()
+        linhas = [x for x in linhas if any(t in str(x[k] or "").lower()
+                                           for k in ("venda", "sku", "nome", "motivo", "motivo_planilha", "categoria"))]
+    pendentes = len({x["venda"] for x in linhas if not x["detalhado_ml"]})
+    cont = {}
+    for x in linhas:
+        cont.setdefault(x["categoria"], set()).add(x["venda"])
+    categorias = [{"categoria": c, "quantidade": len(cont.get(c, ()))} for c in core.CATEGORIAS]
+    if categoria:
+        linhas = [x for x in linhas if x["categoria"] == categoria]
+    if motivo:
+        linhas = [x for x in linhas if x["motivo"] == motivo]
+    base = {"vazio": False, "periodo": {"inicio": a, "fim": b}, "categorias": categorias, "pendentes_ml": pendentes}
     if not linhas:
-        return limpo({"vazio": False, "periodo": {"inicio": a, "fim": b}, "linhas": [], "motivos": [],
+        return limpo({**base, "linhas": [], "motivos": [],
                       "resumo": {"linhas": 0, "pedidos": 0, "unidades": 0, "valor_venda": 0.0, "reembolsado": 0.0,
                                  "perdido": 0.0, "taxa": None}})
     df = pd.DataFrame(linhas)
-    motivos = (df.groupby("motivo").agg(quantidade=("venda", "nunique"), reembolsado=("reembolsado", "sum"),
-                                        perdido=("perdido", "sum"))
+    motivos = (df.groupby(["categoria", "motivo"]).agg(quantidade=("venda", "nunique"), reembolsado=("reembolsado", "sum"),
+                                                       perdido=("perdido", "sum"))
                .reset_index().sort_values(["quantidade", "perdido"], ascending=False))
     todas = d.v[(d.v["dia"] >= a) & (d.v["dia"] <= b)]
     pedidos_total = todas["venda"].nunique()
@@ -470,6 +489,5 @@ def canceladas(conn, inicio, fim, busca=None, conta=1):
                "reembolsado": round(float(df["reembolsado"].sum()), 2), "perdido": round(float(df["perdido"].sum()), 2),
                "taxa": round(df["venda"].nunique() / pedidos_total * 100, 2) if pedidos_total else None,
                "api": int((df["origem"] == "api").sum())}
-    return limpo({"vazio": False, "periodo": {"inicio": a, "fim": b}, "resumo": resumo_,
-                  "motivos": motivos.round(2).to_dict("records"), "linhas": linhas[:LIMITE_VENDAS],
-                  "cortado": len(linhas) > LIMITE_VENDAS})
+    return limpo({**base, "resumo": resumo_, "motivos": motivos.round(2).to_dict("records"),
+                  "linhas": linhas[:LIMITE_VENDAS], "cortado": len(linhas) > LIMITE_VENDAS})

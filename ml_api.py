@@ -330,6 +330,105 @@ def pedidos_para_vendas(pedidos, fretes):
     return df.drop(columns="_ship")
 
 
+# --------------------------------------------------------------------------- motivo dos cancelamentos
+class NaoEncontrado(ErroML):
+    pass
+
+
+def _get_opcional(cli, caminho, params=None):
+    """GET que devolve None quando o recurso não existe ou não é acessível (404/403)."""
+    try:
+        return cli.get(caminho, params)
+    except ErroML as e:
+        if str(e).startswith(("Erro 404", "Erro 403", "Erro 400")):
+            return None
+        raise
+
+
+def _nome_razao(cli, razao_id, cache):
+    """Nome do motivo da reclamação (ex.: PDD9939 -> 'O produto tem defeito'). Guardado em 'cache'."""
+    if not razao_id:
+        return None, None
+    if razao_id not in cache:
+        r = _get_opcional(cli, f"/post-purchase/v1/claims/reasons/{razao_id}") or {}
+        cache[razao_id] = (r.get("name"), r.get("detail"))
+    return cache[razao_id]
+
+
+def detalhes_venda(cli, venda, cache_razoes=None):
+    """Junta o que o ML sabe de uma venda cancelada/devolvida: pedido (status e cancel_detail), envio
+    (status/substatus), reclamações/mediações (motivo) e devolução. Só códigos e textos de status;
+    nada de dados do comprador."""
+    cache_razoes = {} if cache_razoes is None else cache_razoes
+    p = _get_opcional(cli, f"/orders/{venda}")
+    if p is None:
+        raise NaoEncontrado(f"Venda {venda} não encontrada no Mercado Livre.")
+    c = p.get("cancel_detail") or {}
+    fatos = {"pedido": {"status": p.get("status"), "tags": p.get("tags") or [],
+                        "cancel": {k: c.get(k) for k in ("group", "code", "description", "requested_by") if c.get(k)}},
+             "envio": None, "reclamacoes": [], "devolucao": None}
+    ship = (p.get("shipping") or {}).get("id")
+    if ship:
+        e = _get_opcional(cli, f"/shipments/{ship}") or {}
+        if e:
+            fatos["envio"] = {"status": e.get("status"), "substatus": e.get("substatus")}
+    r = _get_opcional(cli, "/post-purchase/v1/claims/search", {"resource_id": venda}) or {}
+    for cl in (r.get("data") or r.get("results") or [])[:5]:
+        nome, det = _nome_razao(cli, cl.get("reason_id"), cache_razoes)
+        res = cl.get("resolution") or {}
+        fatos["reclamacoes"].append({
+            "id": cl.get("id"), "tipo": cl.get("type"), "stage": cl.get("stage"), "status": cl.get("status"),
+            "motivo_id": cl.get("reason_id"), "motivo_nome": nome, "motivo_detalhe": det,
+            "resolucao": res.get("reason") if isinstance(res, dict) else None,
+            "devolucao": "return" in (cl.get("related_entities") or [])})
+        if fatos["devolucao"] is None and (cl.get("type") == "return" or "return" in (cl.get("related_entities") or [])):
+            d = _get_opcional(cli, f"/post-purchase/v2/claims/{cl.get('id')}/returns")
+            if isinstance(d, list):
+                d = d[0] if d else None
+            if d:
+                fatos["devolucao"] = {"status": d.get("status"), "subtipo": d.get("subtype"),
+                                      "dinheiro": d.get("status_money"),
+                                      "revisao": (d.get("seller_review") or {}).get("reason_id")}
+    return fatos
+
+
+def _aberto(fatos):
+    """Reclamação ou devolução ainda em andamento: vale consultar de novo mais tarde."""
+    if any(c.get("status") == "opened" for c in fatos.get("reclamacoes") or []):
+        return True
+    d = fatos.get("devolucao") or {}
+    return bool(d) and d.get("status") not in ("closed", "cancelled", "expired", "failed", "delivered", "not_delivered")
+
+
+def detalhar_canceladas(conn, cfg, inicio=None, fim=None, limite=15, progresso=None):
+    """Consulta no ML os detalhes das vendas canceladas que ainda não têm, classifica o motivo e grava
+    em motivos_ml. Faz no máximo 'limite' vendas por vez (cada uma são 3 a 5 chamadas à API).
+    Devolve {"detalhadas", "faltam", "erros"}."""
+    pendentes = core.vendas_sem_detalhe(conn, inicio, fim)
+    if not pendentes:
+        return {"detalhadas": 0, "faltam": 0, "erros": 0}
+    textos = conn.df("SELECT venda, motivo, estado FROM vendas WHERE conta_id=? AND cancelada=1", (conn.conta,))
+    textos = {str(r.venda): f"{r.motivo or ''} {r.estado or ''}" for r in textos.itertuples()}
+    cli = Cliente(conn, cfg)
+    cache, feitas, erros = {}, 0, 0
+    for venda in pendentes[:limite]:
+        try:
+            fatos = detalhes_venda(cli, venda, cache)
+        except NaoEncontrado as e:
+            fatos = {"erro": str(e)}
+        except ErroML:
+            erros += 1
+            if erros >= 3 and feitas == 0:
+                raise  # o ML está fora ou a conexão caiu: avisa em vez de seguir errando
+            continue
+        cat, det = core.classificar(fatos, textos.get(venda))
+        core.salvar_motivo_ml(conn, venda, cat, det, fatos, _aberto(fatos))
+        feitas += 1
+        if progresso and feitas % 10 == 0:
+            progresso(f"Motivos consultados: {feitas}")
+    return {"detalhadas": feitas, "faltam": len(pendentes) - feitas, "erros": erros}
+
+
 def sincronizar(conn, cfg, inicio, fim, progresso=None, rotulo=""):
     """Busca os pedidos do período e grava os que faltam no banco. Devolve um resumo."""
     cli = Cliente(conn, cfg)

@@ -68,6 +68,11 @@ def main():
             continue
         print(f"Conta {conta}: {r['pedidos']} pedidos encontrados, {r['novas']} venda(s) nova(s), "
               f"{r['canceladas']} marcada(s) como cancelada(s).")
+        try:  # motivo detalhado das canceladas/devolvidas recentes (reclamação, devolução, envio)
+            m = ml_api.detalhar_canceladas(conn, cfg, ini - timedelta(days=60), fim, limite=150, progresso=print)
+            print(f"Conta {conta}: motivo consultado em {m['detalhadas']} cancelamento(s); faltam {m['faltam']}.")
+        except ml_api.ErroML as e:
+            print(f"Conta {conta}: não consegui consultar os motivos: {e}")
     if falhas:
         sys.exit(f"A busca falhou em {falhas} de {len(contas)} conta(s).")
 

@@ -101,7 +101,10 @@ export const api = {
 
   // vendas
   vendas: (p: { inicio: string; fim: string; filtro: string; busca?: string }) => pedir<Vendas>(`/api/vendas?${qs(p)}`),
-  canceladas: (p: { inicio: string; fim: string; busca?: string }) => pedir<Canceladas>(`/api/canceladas?${qs(p)}`),
+  canceladas: (p: { inicio: string; fim: string; busca?: string; categoria?: string; motivo?: string }) =>
+    pedir<Canceladas>(`/api/canceladas?${qs(p)}`),
+  detalharCanceladas: (inicio: string, fim: string) =>
+    pedir<{ detalhadas: number; faltam: number; erros: number }>("/api/canceladas/detalhar", { method: "POST", body: JSON.stringify({ inicio, fim }) }),
   importar: (arquivo: Blob, confirmar: boolean) =>
     pedir<Importacao>(`/api/vendas/importar?${qs({ confirmar: confirmar ? "true" : "" })}`, {
       method: "POST",
@@ -266,7 +269,10 @@ export type LinhaCancelada = {
   nome: string | null;
   foto: string | null;
   unidades: number;
+  categoria: string;
   motivo: string;
+  motivo_planilha: string | null;
+  detalhado_ml: boolean;
   valor_venda: number;
   reembolsado: number;
   perdido: number;
@@ -277,7 +283,9 @@ export type LinhaCancelada = {
 export type Canceladas = {
   vazio: boolean;
   resumo: { linhas?: number; pedidos?: number; unidades?: number; valor_venda?: number; reembolsado?: number; perdido?: number; taxa?: number | null; api?: number };
-  motivos: { motivo: string; quantidade: number; reembolsado: number; perdido: number }[];
+  motivos: { categoria: string; motivo: string; quantidade: number; reembolsado: number; perdido: number }[];
+  categorias: { categoria: string; quantidade: number }[];
+  pendentes_ml?: number;
   cortado?: boolean;
   linhas: LinhaCancelada[];
 };

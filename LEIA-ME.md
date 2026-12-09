@@ -38,6 +38,8 @@ entre as URLs de redirecionamento.
 4. **Visão geral**, **Produtos** (ranking e curva ABC) e **Calculadora de preço**.
 5. **Cancelamentos**: cada venda cancelada ou devolvida com data, motivo, valor da venda, quanto foi
    reembolsado ao comprador e quanto você perdeu, mais um resumo por motivo e download em CSV.
+   Filtro por categoria (cancelada antes da entrega, devolvida pelo cliente, problema na entrega, defeito no
+   produto, outros) e por motivo. O botão **Buscar motivos no Mercado Livre** consulta cada venda no ML.
 
 ## Busca automática diária (GitHub Actions)
 Todo dia às 06:17 (Brasília) o GitHub roda `buscar_vendas.py` para **todas as contas conectadas** ao
@@ -53,6 +55,12 @@ O GitHub pausa agendamentos de repositórios sem alteração por 60 dias; se aco
   motivo informado pelo ML no pedido. Reembolsado = "Cancelamentos e reembolsos" (devolvido ao comprador, não
   sai do seu bolso). Perdido = "Total" negativo da venda cancelada (frete e tarifas que ficaram com você).
   Vendas importadas antes de dezembro/2026 ganham o motivo exato ao reimportar o Excel do mês.
+- Categoria do cancelamento: consultando cada venda no ML (tabela `motivos_ml`): reclamação de produto não
+  recebido (PNR) ou envio extraviado/devolvido/não entregue = problema na entrega; reclamação de defeito ou
+  produto diferente (PDD) = defeito no produto (se o motivo for arrependimento, devolvida pelo cliente);
+  devolução aberta = devolvida pelo cliente; pedido cancelado sem entrega = cancelada antes da entrega.
+  Sem consulta ao ML, a categoria é deduzida pelo texto da planilha. A busca diária consulta sozinha os
+  cancelamentos dos últimos ~2 meses e reconsulta reclamações/devoluções ainda abertas.
 - Pedido em pacote: valores do pacote rateados entre os produtos pelo preço.
 - Venda sem custo cadastrado: fica fora do lucro e da margem até você cadastrar.
 - Publicidade: o valor do mês é espalhado igualmente pelos dias. O valor da conta inteira é dividido entre

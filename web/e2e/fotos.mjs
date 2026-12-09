@@ -116,6 +116,9 @@ await page.getByRole("heading", { name: "Cancelamentos", exact: true }).waitFor(
 await page.getByRole("heading", { name: "Motivos" }).waitFor();
 await esperarDados(page);
 await page.screenshot({ path: `${OUT}/12b-cancelamentos.png`, fullPage: true });
+await page.getByRole("group", { name: "Filtrar por motivo" }).getByRole("button", { name: /Defeito no produto/ }).click();
+await esperarDados(page);
+await page.screenshot({ path: `${OUT}/12c-cancelamentos-defeito.png`, fullPage: true });
 
 // ---------- integrações (no teste, o servidor não tem a aplicação do Mercado Livre)
 await page.getByRole("link", { name: /Integrações/ }).first().click();

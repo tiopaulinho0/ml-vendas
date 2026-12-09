@@ -322,7 +322,11 @@ def test_canceladas(token):
     s = r["resumo"]
     assert s["pedidos"] == 1 and s["reembolsado"] == 60.0 and s["perdido"] == 8.0
     assert s["taxa"] == pytest.approx(100 / 17, abs=0.01)
-    assert r["motivos"] == [{"motivo": "O comprador se arrependeu da compra", "quantidade": 1, "reembolsado": 60.0, "perdido": 8.0}]
+    assert r["motivos"] == [{"categoria": "Cancelada antes da entrega", "motivo": "O comprador se arrependeu da compra",
+                             "quantidade": 1, "reembolsado": 60.0, "perdido": 8.0}]
+    assert x["categoria"] == "Cancelada antes da entrega" and x["detalhado_ml"] is False
+    cats = {c["categoria"]: c["quantidade"] for c in r["categorias"]}
+    assert cats["Cancelada antes da entrega"] == 1 and cats["Defeito no produto"] == 0 and r["pendentes_ml"] == 1
     assert len(cli.get("/api/canceladas", params={**NOV, "busca": "arrepend"}, headers=h(token)).json()["linhas"]) == 1
     assert cli.get("/api/canceladas", params={**NOV, "busca": "xyz"}, headers=h(token)).json()["linhas"] == []
     assert cli.get("/api/canceladas", params=NOV).status_code == 401
@@ -344,6 +348,112 @@ def test_canceladas_da_planilha(token):
     assert por_venda["9103"]["reembolsado"] == 160.0 and por_venda["9103"]["perdido"] == 18.0
     assert c["resumo"]["reembolsado"] == 240.0 and c["resumo"]["perdido"] == 27.0
     assert c["resumo"]["taxa"] == pytest.approx(200 / 3, abs=0.01)
+    assert por_venda["9102"]["categoria"] == "Cancelada antes da entrega"
+    assert por_venda["9103"]["categoria"] == "Devolvida pelo cliente"
+    # filtro por categoria e por motivo
+    so_dev = cli.get("/api/canceladas", params={**jan, "categoria": "Devolvida pelo cliente"}, headers=h(token)).json()
+    assert [x["venda"] for x in so_dev["linhas"]] == ["9103"] and so_dev["resumo"]["reembolsado"] == 160.0
+    assert {c["categoria"]: c["quantidade"] for c in so_dev["categorias"]}["Cancelada antes da entrega"] == 1  # contagem de todas
+    so_mot = cli.get("/api/canceladas", params={**jan, "motivo": "O comprador desistiu da compra"}, headers=h(token)).json()
+    assert [x["venda"] for x in so_mot["linhas"]] == ["9102"]
+    nada = cli.get("/api/canceladas", params={**jan, "categoria": "Defeito no produto"}, headers=h(token)).json()
+    assert nada["linhas"] == [] and nada["resumo"]["pedidos"] == 0
+
+
+# ------------------------------------------------------------------ motivo detalhado pelo Mercado Livre
+def test_classificar_texto_da_planilha():
+    import core
+    assert core.classificar_texto("Cancelada pelo comprador") == "Cancelada antes da entrega"
+    assert core.classificar_texto("Devolução finalizada") == "Devolvida pelo cliente"
+    assert core.classificar_texto("Pacote extraviado") == "Problema na entrega"
+    assert core.classificar_texto("Produto com defeito") == "Defeito no produto"
+    assert core.classificar_texto("") == "Outros"
+
+
+def test_classificar_com_dados_do_ml():
+    import core
+    cancelada = {"pedido": {"status": "cancelled", "cancel": {"group": "buyer", "requested_by": "buyer",
+                                                              "description": "Desistiu"}},
+                 "envio": {"status": "cancelled", "substatus": None}, "reclamacoes": [], "devolucao": None}
+    assert core.classificar(cancelada) == ("Cancelada antes da entrega", "Cancelada pelo comprador: Desistiu")
+    pnr = {"pedido": {"status": "paid"}, "envio": {"status": "shipped"},
+           "reclamacoes": [{"tipo": "mediations", "motivo_id": "PNR3430", "motivo_nome": "Não recebi o produto"}]}
+    assert core.classificar(pnr) == ("Problema na entrega", "Reclamação: Não recebi o produto")
+    defeito = {"pedido": {"status": "paid"}, "envio": {"status": "delivered"},
+               "reclamacoes": [{"tipo": "mediations", "motivo_id": "PDD9939", "motivo_nome": "O produto tem defeito"}],
+               "devolucao": {"status": "delivered"}}
+    assert core.classificar(defeito) == ("Defeito no produto", "Reclamação: O produto tem defeito")
+    arrep = {"reclamacoes": [{"tipo": "return", "motivo_id": "PDD1", "motivo_nome": "Não gostei do produto"}]}
+    assert core.classificar(arrep)[0] == "Devolvida pelo cliente"
+    devolucao = {"pedido": {"status": "paid"}, "envio": {"status": "delivered"},
+                 "reclamacoes": [{"tipo": "return", "motivo_id": None}], "devolucao": {"status": "shipped"}}
+    assert core.classificar(devolucao) == ("Devolvida pelo cliente", "Devolução a caminho de volta")
+    extraviado = {"pedido": {"status": "cancelled", "cancel": {"group": "shipping"}},
+                  "envio": {"status": "not_delivered", "substatus": "lost"}, "reclamacoes": []}
+    assert core.classificar(extraviado) == ("Problema na entrega", "Envio extraviado")
+    depois = {"pedido": {"status": "cancelled", "cancel": {"requested_by": "buyer"}}, "envio": {"status": "delivered"}}
+    assert core.classificar(depois)[0] == "Devolvida pelo cliente"
+    assert core.classificar({"erro": "não encontrada"}, "Devolução finalizada") == ("Devolvida pelo cliente", None)
+
+
+class _ClienteFalso:
+    """Respostas inventadas do Mercado Livre para 3 vendas (nenhum dado real)."""
+    RESPOSTAS = {
+        "/orders/9102": {"id": 9102, "status": "cancelled", "shipping": {"id": 5001},
+                         "cancel_detail": {"group": "buyer", "requested_by": "buyer", "description": "Comprou por engano"}},
+        "/shipments/5001": {"status": "cancelled", "substatus": None},
+        "/orders/9103": {"id": 9103, "status": "paid", "shipping": {"id": 5002}},
+        "/shipments/5002": {"status": "delivered", "substatus": None},
+        "/post-purchase/v1/claims/search?9103": {"data": [{"id": 77, "type": "mediations", "status": "closed",
+                                                           "reason_id": "PDD9939", "related_entities": ["return"],
+                                                           "resolution": {"reason": "item_returned"}}]},
+        "/post-purchase/v1/claims/reasons/PDD9939": {"id": "PDD9939", "name": "O produto chegou com defeito"},
+        "/post-purchase/v2/claims/77/returns": {"status": "delivered", "subtype": "return_total", "status_money": "refunded"},
+    }
+    chamadas = 0
+
+    def __init__(self, conn, cfg):
+        pass
+
+    def get(self, caminho, params=None, headers=None):
+        import ml_api
+        type(self).chamadas += 1
+        chave = f"{caminho}?{params['resource_id']}" if caminho.endswith("/claims/search") else caminho
+        if caminho.endswith("/claims/search") and chave not in self.RESPOSTAS:
+            return {"data": []}
+        if chave not in self.RESPOSTAS:
+            raise ml_api.ErroML(f"Erro 404 em {caminho}: not_found")
+        return self.RESPOSTAS[chave]
+
+
+def test_detalhar_canceladas_pelo_ml(token, monkeypatch):
+    import core
+    import ml_api
+    monkeypatch.setenv("ML_APP_ID", "123")
+    monkeypatch.setenv("ML_CLIENT_SECRET", "segredo")
+    monkeypatch.setenv("ML_REDIRECT_URI", "https://painel.exemplo.com/integracoes")
+    monkeypatch.setattr(ml_api, "Cliente", _ClienteFalso)
+    jan = {"inicio": "2027-01-01", "fim": "2027-01-31"}
+    assert cli.post("/api/canceladas/detalhar", json=jan, headers=h(token)).status_code == 409  # não conectado
+    monkeypatch.setattr(ml_api, "tokens", lambda conn: {"access_token": "x", "expira": 9e12})
+    r = cli.post("/api/canceladas/detalhar", json=jan, headers=h(token)).json()
+    assert r == {"detalhadas": 2, "faltam": 0, "erros": 0}
+    c = cli.get("/api/canceladas", params=jan, headers=h(token)).json()
+    por_venda = {x["venda"]: x for x in c["linhas"]}
+    assert por_venda["9102"]["categoria"] == "Cancelada antes da entrega"
+    assert por_venda["9102"]["motivo"] == "Cancelada pelo comprador: Comprou por engano"
+    assert por_venda["9102"]["motivo_planilha"] == "O comprador desistiu da compra"
+    assert por_venda["9103"]["categoria"] == "Defeito no produto"  # a planilha só dizia "Devolução finalizada"
+    assert por_venda["9103"]["motivo"] == "Reclamação: O produto chegou com defeito" and por_venda["9103"]["detalhado_ml"]
+    assert c["pendentes_ml"] == 0
+    # já consultadas e encerradas: não chama o ML de novo
+    antes = _ClienteFalso.chamadas
+    assert cli.post("/api/canceladas/detalhar", json=jan, headers=h(token)).json()["detalhadas"] == 0
+    assert _ClienteFalso.chamadas == antes
+    # a busca também encontra pelo texto novo
+    assert len(cli.get("/api/canceladas", params={**jan, "busca": "defeito"}, headers=h(token)).json()["linhas"]) == 1
+    conn = core.conectar(path=DB)
+    assert set(core.motivos_ml(conn)["venda"]) == {"9102", "9103"}
 
 
 def test_motivo_vindo_da_api():

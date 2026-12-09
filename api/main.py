@@ -356,9 +356,10 @@ def rota_vendas(inicio: Optional[str] = None, fim: Optional[str] = None, atalho:
 
 @app.get("/api/canceladas")
 def rota_canceladas(inicio: Optional[str] = None, fim: Optional[str] = None, atalho: Optional[str] = None,
-                    busca: Optional[str] = Query(None, max_length=80), u=Depends(usuario), conn=Depends(banco)):
+                    busca: Optional[str] = Query(None, max_length=80), categoria: Optional[str] = Query(None, max_length=60),
+                    motivo: Optional[str] = Query(None, max_length=300), u=Depends(usuario), conn=Depends(banco)):
     a, b = _intervalo(conn, inicio, fim, atalho)
-    return sv.canceladas(conn, a, b, busca, conta=u["conta"])
+    return sv.canceladas(conn, a, b, busca, conta=u["conta"], categoria=categoria or None, motivo=motivo or None)
 
 
 TAMANHO_MAX_PLANILHA = 20 * 1024 * 1024
@@ -465,6 +466,22 @@ def rota_ml_buscar(d: Busca, u=Depends(usuario), conn=Depends(banco)):
     except ml_api.ErroML as e:
         raise HTTPException(502, str(e))
     return sv.limpo(r)
+
+
+@app.post("/api/canceladas/detalhar")
+def rota_detalhar_canceladas(d: Busca, u=Depends(usuario), conn=Depends(banco)):
+    """Consulta no ML o motivo detalhado de até 15 vendas canceladas do período por chamada
+    (o site chama de novo enquanto 'faltam' > 0)."""
+    import ml_api
+    cfg = _exigir_cfg()
+    if d.fim < d.inicio:
+        raise HTTPException(400, "A data final é antes da inicial.")
+    if not ml_api.tokens(conn):
+        raise HTTPException(409, "O painel não está conectado ao Mercado Livre. Conecte em Integrações.")
+    try:
+        return sv.limpo(ml_api.detalhar_canceladas(conn, cfg, d.inicio, d.fim, limite=15))
+    except ml_api.ErroML as e:
+        raise HTTPException(502, str(e))
 
 
 @app.post("/api/integracoes/ml/desconectar")
