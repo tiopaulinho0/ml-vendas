@@ -80,7 +80,7 @@ function corredores(dep) {
 }
 const cruza = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const layoutDe = (dep) => (E.on && E.dep === dep ? E.draft : DEP(dep)?.lay) || {};
-function geo(dep) {
+function geo(dep, minH = 0) {
   const lay = layoutDe(dep),
     lc = lay.corr || {},
     le = lay.est || {};
@@ -113,7 +113,7 @@ function geo(dep) {
     exp: estR("exp") || { x: R + G, y: SY + 5 * G, w: 6 * G, h: 5 * G },
   };
   const wallR = Math.max(R + 9 * G, ...Object.values(st).map((s) => s.x + s.w + 3 * G));
-  const wallB = Math.max(B + G, 26 * G, ...Object.values(st).map((s) => s.y + s.h + 2 * G));
+  const wallB = Math.max(B + G, 26 * G, minH ? Math.floor((minH - G) / G) * G : 0, ...Object.values(st).map((s) => s.y + s.h + 2 * G));
   const roadX = wallR + G,
     fullX = roadX + 6 * G,
     W = fullX + 16 * G,
@@ -216,7 +216,7 @@ const dzMin = () => Math.max(0.5, Math.min(cv.width / M.W, cv.height / M.H) || 1
 const dzMax = () => Math.max(dzMin() + 1, Math.round((window.devicePixelRatio || 1) * 7));
 function enquadrar() {
   // cabe a altura do galpão; no celular a rua e o Full ficam à direita, é só arrastar
-  dz = Math.max(dzMin(), Math.min(dzMax(), cv.height / M.H || 1));
+  dz = innerWidth > 960 ? dzMin() : Math.max(dzMin(), Math.min(dzMax(), cv.height / M.H || 1));
   cam.x = 0;
   cam.y = 0;
   prender();
@@ -806,8 +806,31 @@ function veiculos() {
   px(x + 1, y + 14, 3 * G - 6, 4, PAL.ml);
   px(x + 4, y + 5 * G - 9, 3 * G - 12, 4, "#9fd3ff");
 }
+// a cena ocupa o que sobra da tela: com os painéis fechados a página não precisa rolar
+function ajustarAltura() {
+  const arm3 = $("#arm3"),
+    st = $("#v-armazem .stage");
+  if (!arm3 || view !== "armazem") return;
+  if (innerWidth <= 960) {
+    arm3.style.removeProperty("--figmax");
+    arm3.style.removeProperty("--ladomax");
+    return;
+  }
+  const fig = cv.parentElement,
+    topo = st.getBoundingClientRect().top + scrollY,
+    resto = st.offsetHeight - fig.offsetHeight,
+    mx = Math.max(240, Math.floor(innerHeight - topo - resto - 20));
+  if (arm3.style.getPropertyValue("--figmax") !== mx + "px") arm3.style.setProperty("--figmax", mx + "px");
+  const lm = st.offsetHeight + "px";
+  if (arm3.style.getPropertyValue("--ladomax") !== lm) arm3.style.setProperty("--ladomax", lm);
+}
+addEventListener("resize", ajustarAltura);
 function draw() {
   fr++;
+  if (fr % 15 === 1) {
+    ajustarAltura();
+    $("#armLive")?.classList.toggle("off", !S.conn?.ml);
+  }
   medir();
   sincronizar();
   if (!camAjustada) {
@@ -849,6 +872,7 @@ function draw() {
     return b.t > 0;
   });
   if (E.on) desenharEdicao();
+  else if (arr?.ed?.fantasma) desenharFantasma();
   escreverTextos();
   minimapa();
 }
@@ -884,6 +908,8 @@ function minimapa() {
 function sincronizar() {
   const dep = S.viewDep;
   M = geo(dep);
+  // no desktop o campo cresce para baixo até encher a altura da cena (a largura define a escala)
+  if (innerWidth > 960 && cv.width > 1 && cv.height > 1) M = geo(dep, Math.round((M.W * cv.height) / cv.width));
   const k = [M.W, M.H, M.blocks.map((b) => [b.k, b.x, b.y, b.l.length].join()).join("|"), M.novo && [M.novo.x, M.novo.y], JSON.stringify(M.st), pronto()].join(";");
   if (k !== chaveFixa) {
     const novoDep = !chaveFixa || dep !== sincronizar.dep;
@@ -969,12 +995,11 @@ cv.addEventListener("pointerdown", (ev) => {
     irMini(p);
     return;
   }
-  if (E.on) {
-    const alvo = pegar(p);
-    if (alvo) {
-      arr = { ed: alvo, x0: p.x, y0: p.y, ox: alvo.r.x - p.x, oy: alvo.r.y - p.y, mexeu: 0 };
-      return;
-    }
+  // pegar a prateleira e soltar no corredor vale sempre; no modo "Organizar" também dá para mexer em corredores e mesas
+  const alvo = E.on ? pegar(p) : pratPegavel(p);
+  if (alvo) {
+    arr = { ed: alvo, x0: p.x, y0: p.y, ox: alvo.r.x - p.x, oy: alvo.r.y - p.y, mexeu: 0 };
+    return;
   }
   arr = { cam: 1, sx: p.sx, sy: p.sy, cx: cam.x, cy: cam.y, mexeu: 0 };
   cv.classList.add("arrastando");
@@ -991,7 +1016,10 @@ cv.addEventListener("pointermove", (ev) => {
     tip.hidden = true;
     return;
   }
-  if (arr?.ed) return arrastarEd(p);
+  if (arr?.ed) {
+    tip.hidden = true;
+    return arrastarEd(p);
+  }
   ficha(p, ev);
 });
 cv.addEventListener("pointerup", (ev) => {
@@ -999,11 +1027,19 @@ cv.addEventListener("pointerup", (ev) => {
   const a = arr;
   arr = null;
   cv.classList.remove("arrastando");
-  if (a?.ed) soltarEd(a, p);
+  if (a?.ed && !E.on) {
+    if (!a.mexeu) abrirPainel(a.ed.k, ev);
+    else if (a.ed.ok && a.ed.dest) moverPrat(a.ed.k, a.ed.dest.cod, null);
+  } else if (a?.ed) soltarEd(a, p);
   else if (a?.cam && !a.mexeu && p && !E.on) {
     const h = pratEm(p);
+    const c = !h && corrEm(p);
     if (h && skuAt(h.a)) abrirPainel(h.a, ev);
-    else pan.hidden = true;
+    else if (c) abrirPainelCorr(c.k, ev);
+    else {
+      pan.hidden = true;
+      PC = null;
+    }
   }
 });
 cv.addEventListener("pointerleave", () => (tip.hidden = true));
@@ -1024,9 +1060,53 @@ function posicionarJunto(el, ev) {
   el.style.left = Math.max(4, Math.min(x, r.width - el.offsetWidth - 4)) + "px";
   el.style.top = Math.max(4, Math.min(y, r.height - el.offsetHeight - 4)) + "px";
 }
+const brl = (v) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const mlEm = (p) => p.x >= 0 && p.x < 6 * G + 2 && p.y >= M.doorML.y && p.y < M.doorML.y + M.doorML.h;
+function corrEm(p) {
+  for (const b of M.blocks) if (p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h) return b;
+  return null;
+}
+// vendas de hoje (somando todos os marketplaces; hoje só o Mercado Livre) pelos pedidos que chegaram ao app
+function vendasHoje() {
+  const hoje = meiaNoite(),
+    por = {};
+  for (const o of S.orders) {
+    if (o.T < hoje || o.st === "cancelada") continue;
+    const c = (por[o.ch] = por[o.ch] || { ids: new Set(), valor: 0, semValor: 0 });
+    c.ids.add(o.id);
+    if (o.valor == null) c.semValor++;
+    else c.valor += o.valor;
+  }
+  const tot = { n: 0, valor: 0, semValor: 0 };
+  for (const c of Object.values(por)) {
+    tot.n += c.ids.size;
+    tot.valor += c.valor;
+    tot.semValor += c.semValor;
+  }
+  const ml = por.ml || { ids: new Set(), valor: 0, semValor: 0 };
+  return { tot, ml: { n: ml.ids.size, valor: ml.valor, semValor: ml.semValor } };
+}
+const linhaVenda = (c) => `<em>${brl(c.valor)}</em> · ${c.n} venda${c.n === 1 ? "" : "s"}` + (c.semValor ? ` <span class="nt">(${c.semValor} sem valor)</span>` : "");
 function ficha(p, ev) {
+  if (!E.on && pan.hidden && mlEm(p)) {
+    const v = vendasHoje();
+    cv.style.cursor = "";
+    tip.innerHTML = `<b>Mercado Livre</b><span class="nt">Vendas totais de hoje (todos os marketplaces)</span><span class="q">${linhaVenda(v.tot)}</span><span class="nt">Mercado Livre hoje</span><span class="q">${linhaVenda(v.ml)}</span>`;
+    tip.hidden = false;
+    posicionarJunto(tip, ev);
+    return;
+  }
   const h = !E.on && pan.hidden && pratEm(p);
   if (!h) {
+    const c = !E.on && pan.hidden && corrEm(p);
+    if (c) {
+      const ap = DEP(S.viewDep).lay?.corr?.[c.k]?.nome;
+      cv.style.cursor = "pointer";
+      tip.innerHTML = `<b>Corredor ${esc(c.k)}${ap ? " · " + esc(ap) : ""}</b><span class="nt">${c.l.length} prateleira${c.l.length === 1 ? "" : "s"} · clique para dar apelido ou mover</span>`;
+      tip.hidden = false;
+      posicionarJunto(tip, ev);
+      return;
+    }
     tip.hidden = true;
     cv.style.cursor = "";
     return;
@@ -1054,7 +1134,8 @@ $("#armZoom").onclick = (ev) => {
 };
 
 /* ---------- painel da prateleira: somar, tirar, mudar de lugar e unidades por caixa ---------- */
-let PA = null;
+let PA = null,
+  PC = null; // PC = corredor aberto no painel
 function proximoCod(dep, letra) {
   const n = Math.max(0, ...S.addrs.filter((a) => depOf(a) === String(dep) && corrDe(a) === letra).map(numCod)) + 1;
   return letra + "-" + String(n).padStart(2, "0");
@@ -1088,6 +1169,7 @@ function opcoesLugar(a) {
 function abrirPainel(a, ev) {
   const e = estadoPrat(a);
   PA = a;
+  PC = null;
   tip.hidden = true;
   pan.innerHTML = `<button type="button" class="x" data-ac="fechar" aria-label="Fechar">×</button>
     <b>${esc(codeOf(a))} · ${esc(e.k.sku)}</b><span class="nm">${esc(e.k.nome)}</span>
@@ -1099,8 +1181,79 @@ function abrirPainel(a, ev) {
   pan.hidden = false;
   posicionarJunto(pan, ev);
 }
+function abrirPainelCorr(k, ev) {
+  const b = M.blocks.find((x) => x.k === k);
+  if (!b) return;
+  PC = k;
+  PA = null;
+  tip.hidden = true;
+  const ap = DEP(S.viewDep).lay?.corr?.[k]?.nome || "";
+  const n = b.l.filter((a) => skuAt(a)).length;
+  pan.innerHTML = `<button type="button" class="x" data-ac="fechar" aria-label="Fechar">×</button>
+    <b>Corredor ${esc(k)}</b><span class="nm">${ap ? esc(ap) : "Sem apelido"}</span>
+    <span class="q"><em>${n}</em> prateleira${n === 1 ? "" : "s"} neste corredor</span>
+    <label for="pcNome">Apelido do corredor</label><div class="ln"><input id="pcNome" maxlength="24" value="${esc(ap)}" placeholder="Ex.: Potes e tampas" autocomplete="off"><button type="button" class="sm" data-ac="apelido">Salvar</button></div>
+    <label for="pcTroca">Trocar de lugar com outro corredor</label><div class="ln"><select id="pcTroca">${M.blocks.filter((x) => x.k !== k).map((x) => `<option value="${esc(x.k)}">Corredor ${esc(x.k)}${DEP(S.viewDep).lay?.corr?.[x.k]?.nome ? " · " + esc(DEP(S.viewDep).lay.corr[x.k].nome) : ""}</option>`).join("")}</select><button type="button" class="sm" data-ac="troca-corr"${M.blocks.length < 2 ? " disabled" : ""}>Trocar</button></div>
+    <div class="ln"><button type="button" class="sm" data-ac="mover-corr" style="flex:1">Arrastar o corredor para outro lugar</button></div>
+    <p class="msg" id="paMsg"></p>`;
+  pan.hidden = false;
+  posicionarJunto(pan, ev);
+}
+async function salvarLayoutBase(mexer) {
+  const dep = S.viewDep,
+    lay = clone(DEP(dep).lay);
+  lay.modo = lay.modo || "grade";
+  lay.corr = lay.corr || {};
+  lay.est = lay.est || {};
+  mexer(lay);
+  const r = await api(`/api/estoque/depositos/${dep}/layout`, { layout: lay });
+  DEP(dep).lay = r.layout;
+  chaveFixa = "";
+}
 pan.addEventListener("click", async (ev) => {
   const b = ev.target.closest("[data-ac]");
+  if (b && PC) {
+    if (b.dataset.ac === "fechar") {
+      pan.hidden = true;
+      PC = null;
+    } else if (b.dataset.ac === "apelido") {
+      const k = PC,
+        nome = $("#pcNome").value.trim().slice(0, 24);
+      try {
+        await salvarLayoutBase((lay) => {
+          lay.corr[k] = { ...(lay.corr[k] || {}), nome };
+          if (!nome && lay.corr[k].x == null) delete lay.corr[k];
+        });
+        abrirPainelCorr(k, { clientX: pan.getBoundingClientRect().left - 14, clientY: pan.getBoundingClientRect().top - 14 });
+        posicionarJunto(pan, { clientX: pan.getBoundingClientRect().left - 14, clientY: pan.getBoundingClientRect().top - 14 });
+        msg("#paMsg", nome ? "Apelido salvo" : "Apelido tirado", 1);
+      } catch (e) {
+        msg("#paMsg", e.message);
+      }
+    } else if (b.dataset.ac === "troca-corr") {
+      const k = PC,
+        o = $("#pcTroca").value,
+        pl = planoTroca(k, o);
+      if (!pl) return msg("#paMsg", "Os corredores têm tamanhos diferentes e não cabem trocados. Mova um deles antes.");
+      try {
+        await salvarLayoutBase((lay) => aplicarTroca(lay, pl));
+        pan.hidden = true;
+        PC = null;
+        toast(`Corredor ${k} trocou de lugar com o ${o}`);
+      } catch (e) {
+        msg("#paMsg", e.message);
+      }
+    } else if (b.dataset.ac === "mover-corr") {
+      const k = PC;
+      pan.hidden = true;
+      PC = null;
+      abrirEdicao();
+      E.sel = k;
+      renderEdicao();
+      toast("Arraste o corredor " + k + " pela barra amarela de cima. As prateleiras vão junto.");
+    }
+    return;
+  }
   if (!b || !PA) return;
   const ac = b.dataset.ac,
     k = skuAt(PA),
@@ -1177,12 +1330,18 @@ function renderEdicao() {
   const b = E.sel && M?.blocks.find((x) => x.k === E.sel);
   $("#armArea").hidden = !b;
   if (b) {
-    $("#armAreaL").textContent = "Nome da área do corredor " + b.k;
+    $("#armAreaL").textContent = "Apelido do corredor " + b.k;
     const n = $("#armNome");
     if (document.activeElement !== n) n.value = E.draft.corr[b.k]?.nome || "";
   }
 }
+function pratPegavel(p) {
+  const h = pratEm(p);
+  return h && skuAt(h.a) ? { tipo: "prat", k: h.a, r: { x: h.r.x, y: h.r.y, w: 18, h: RH } } : null;
+}
 function pegar(p) {
+  // a barra de cima do corredor (com a placa) é a alça: move o corredor inteiro, com as prateleiras
+  for (const b of M.blocks) if (p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + 2 * G) return { tipo: "corr", k: b.k, r: { x: b.x, y: b.y, w: b.w, h: b.h } };
   const h = pratEm(p);
   if (h && skuAt(h.a)) return { tipo: "prat", k: h.a, r: { x: h.r.x, y: h.r.y, w: 18, h: RH } };
   for (const k in M.st) {
@@ -1201,17 +1360,17 @@ function valido(tipo, k, r) {
 // onde uma prateleira arrastada cai: outra prateleira (troca), outro corredor (vai para o fim) ou a área nova
 function destinoPrat(p, a) {
   const h = pratEm(p);
-  if (h) return h.a === a ? null : { cod: codeOf(h.a), txt: "trocar com " + codeOf(h.a) };
+  if (h) return h.a === a ? null : { cod: codeOf(h.a), txt: "trocar com " + codeOf(h.a), r: { x: h.r.x, y: h.r.y, w: 18, h: RH } };
   for (const b of M.blocks)
     if (p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h) {
       if (corrDe(a) === b.k) return null;
       const cod = proximoCod(M.dep, b.k);
-      return { cod, txt: "ir para " + cod };
+      return { cod, txt: "ir para " + cod, r: { x: b.x, y: b.y, w: b.w, h: b.h } };
     }
   const n = M.novo;
   if (n && p.x >= n.x && p.x < n.x + n.w && p.y >= n.y && p.y < n.y + n.h) {
     const cod = letraNova(M.dep) + "-01";
-    return { cod, txt: "corredor novo " + cod };
+    return { cod, txt: "corredor novo " + cod, r: { x: n.x, y: n.y + 2 * G, w: n.w, h: RH } };
   }
   return null;
 }
@@ -1224,6 +1383,20 @@ function arrastarEd(p) {
     a.dest = destinoPrat(p, a.k);
     a.ok = !!a.dest;
     return;
+  }
+  if (a.tipo === "corr") {
+    const o = corrEm(p);
+    if (o && o.k !== a.k) {
+      const pl = planoTroca(a.k, o.k);
+      a.troca = o.k;
+      a.plano = pl;
+      a.ok = !!pl;
+      a.pos = null;
+      a.fantasma = { x: o.x, y: o.y, w: o.w, h: o.h };
+      a.dest = { txt: pl ? "trocar com o corredor " + o.k : "não cabe trocado" };
+      return;
+    }
+    a.troca = a.plano = a.dest = null;
   }
   const cx = Math.max(1, Math.min(190, Math.round((p.x + arr.ox) / G))),
     cy = Math.max(5, Math.min(190, Math.round((p.y + arr.oy) / G)));
@@ -1244,6 +1417,14 @@ async function soltarEd(st, p) {
     if (a.ok && a.dest) await moverPrat(a.k, a.dest.cod, null);
     return;
   }
+  if (a.tipo === "corr" && a.troca) {
+    if (a.ok && a.plano) {
+      aplicarTroca(E.draft, a.plano);
+      E.sel = a.k;
+    } else toast("Os corredores têm tamanhos diferentes e não cabem trocados. Mova um deles antes.");
+    renderEdicao();
+    return;
+  }
   if (a.ok && a.pos) {
     if (a.tipo === "corr") E.draft.corr[a.k] = { ...(E.draft.corr[a.k] || {}), ...a.pos };
     else E.draft.est[a.k] = a.pos;
@@ -1253,6 +1434,52 @@ async function soltarEd(st, p) {
   }
   renderEdicao();
 }
+// trocar dois corredores de lugar: cada um ocupa a posição do outro (alinhado pelo canto que couber)
+function planoTroca(ka, kb) {
+  const A = M.blocks.find((b) => b.k === ka),
+    B = M.blocks.find((b) => b.k === kb);
+  if (!A || !B) return null;
+  const sn = (v) => Math.round(v / G) * G;
+  const ancoras = (src, dst) => [
+    { x: dst.x, y: dst.y },
+    { x: sn(dst.x + dst.w - src.w), y: dst.y },
+    { x: dst.x, y: sn(dst.y + dst.h - src.h) },
+    { x: sn(dst.x + dst.w - src.w), y: sn(dst.y + dst.h - src.h) },
+  ];
+  const livre = (r) =>
+    r.x >= G && r.y >= 5 * G && !M.blocks.some((b) => b.k !== ka && b.k !== kb && cruza(b, r)) && !Object.values(M.st).some((e) => cruza(e, r));
+  for (const pa of ancoras(A, B))
+    for (const pb of ancoras(B, A)) {
+      const ra = { x: pa.x, y: pa.y, w: A.w, h: A.h },
+        rb = { x: pb.x, y: pb.y, w: B.w, h: B.h };
+      if (livre(ra) && livre(rb) && !cruza(ra, rb)) return { [ka]: { x: ra.x / G, y: ra.y / G }, [kb]: { x: rb.x / G, y: rb.y / G } };
+    }
+  return null;
+}
+function aplicarTroca(lay, plano) {
+  lay.corr = lay.corr || {};
+  // quem estava no automático fica onde está: só os dois corredores trocados mudam de lugar
+  for (const b of M.blocks) if (!(lay.corr[b.k] && lay.corr[b.k].x != null)) lay.corr[b.k] = { ...(lay.corr[b.k] || {}), x: b.x / G, y: b.y / G };
+  for (const k in plano) lay.corr[k] = { ...(lay.corr[k] || {}), ...plano[k] };
+}
+function desenharFantasma() {
+  const a = arr?.ed;
+  if (!a?.fantasma) return;
+  const contorno = (r, c) => {
+    g.strokeStyle = c;
+    g.lineWidth = 1;
+    g.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+  };
+  if (a.tipo === "prat" && a.dest?.r) {
+    g.fillStyle = "rgba(255,216,0,.22)";
+    g.fillRect(a.dest.r.x, a.dest.r.y, a.dest.r.w, a.dest.r.h);
+    contorno(a.dest.r, "#ffd800");
+  }
+  g.fillStyle = a.ok ? "rgba(88,184,88,.3)" : "rgba(240,72,72,.3)";
+  g.fillRect(a.fantasma.x, a.fantasma.y, a.fantasma.w, a.fantasma.h);
+  contorno(a.fantasma, a.ok ? PAL.green : PAL.red);
+  if (a.dest?.txt) txt(a.dest.txt, a.fantasma.x + a.fantasma.w / 2, a.fantasma.y - 5, { sz: 2.8 });
+}
 function desenharEdicao() {
   g.fillStyle = "rgba(60,40,20,.14)";
   for (let y = 5 * G; y < M.wallB; y += G) for (let x = G; x < M.wallR; x += G) g.fillRect(x, y, 1, 1);
@@ -1261,15 +1488,22 @@ function desenharEdicao() {
     g.lineWidth = 1;
     g.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
   };
-  for (const b of M.blocks) contorno(b, b.k === E.sel ? "#e0a000" : "rgba(160,104,56,.55)");
-  for (const k in M.st) contorno(M.st[k], "rgba(60,140,60,.6)");
-  const a = arr?.ed;
-  if (a?.fantasma) {
-    g.fillStyle = a.ok ? "rgba(88,184,88,.3)" : "rgba(240,72,72,.3)";
-    g.fillRect(a.fantasma.x, a.fantasma.y, a.fantasma.w, a.fantasma.h);
-    contorno(a.fantasma, a.ok ? PAL.green : PAL.red);
-    if (a.tipo === "prat" && a.dest) txt(a.dest.txt, a.fantasma.x + 9, a.fantasma.y - 5, { sz: 2.8 });
+  for (const b of M.blocks) {
+    const sel = b.k === E.sel;
+    contorno(b, sel ? "#ffd800" : "rgba(255,255,255,.55)");
+    g.fillStyle = sel ? "rgba(255,216,0,.55)" : "rgba(255,216,0,.22)";
+    g.fillRect(b.x + 1, b.y + 1, b.w - 2, 2 * G - 2);
+    g.fillStyle = sel ? "#141221" : "rgba(20,18,33,.6)";
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) g.fillRect(b.x + b.w - 12 + i * 3, b.y + 5 + j * 4, 2, 2);
+    if (sel)
+      for (let i = 0; i < b.l.length; i++) {
+        const r = rackR(b, i);
+        g.fillStyle = "rgba(255,216,0,.28)";
+        g.fillRect(r.x, r.y, 18, RH);
+      }
   }
+  for (const k in M.st) contorno(M.st[k], "rgba(60,140,60,.6)");
+  desenharFantasma();
 }
 $("#bOrg").onclick = abrirEdicao;
 $("#armCancel").onclick = fecharEdicao;

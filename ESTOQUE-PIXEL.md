@@ -48,6 +48,13 @@ Regras:
   (`POST /api/estoque/depositos/{id}/layout`). Os avisos aparecem como bilhete dentro da cena. O avatar de cada
   tarefa (NF, separação, expedição, recebimento, Full) é um dos 7 craques, escolhido em Configurações e fica em `ep_avatares`.
 
+  Em volta do campo: **Score da conta** e **Eventos e sincronização** são abas minimizadas à esquerda e o **Resumo do dia** fica
+  à direita; cada uma abre para baixo (o estado fica guardado no navegador) e, com tudo fechado, a página não rola.
+  Passar o mouse na porta do ML mostra as vendas de hoje (todos os marketplaces e só o ML, com valor e quantidade; o valor
+  vem de `ep_pedidos.valor`, preço × unidades do pedido do ML). Clicar num corredor abre o painel com apelido, troca de
+  lugar com outro corredor e "arrastar"; arrastar uma prateleira (mesmo fora do modo Organizar) e soltar num corredor move
+  para o fim dele, e soltar em cima de outra prateleira troca as duas. O selo LIVE fica no canto do campo.
+
 ### Envio do disponível ao ML (começa desligado)
 Enquanto estiver em **modo ensaio**, o app calcula e mostra o que enviaria ("ensaio: enviaria X" na aba
 Anúncios), mas não muda nada no Mercado Livre. Em **Configurações → Envio do disponível**, clique em
