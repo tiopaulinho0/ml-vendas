@@ -257,9 +257,11 @@ function montarFixa() {
     d = img.data;
   const lamps = [];
   for (let y = SY + 3 * G; y < m.wallB; y += 9 * G) lamps.push([m.fullX + 8 * G, y]);
+  // o piso do depósito é o mesmo concreto do Full, com as mesmas poças de luz
+  for (let y = 6 * G; y < m.wallB; y += 12 * G) for (let x = 8 * G; x < m.wallR; x += 14 * G) lamps.push([x, y]);
   for (let y = 0; y < m.H; y++)
-    for (let x = m.wallR; x < m.W; x++) {
-      const fora = x < m.fullX,
+    for (let x = 0; x < m.W; x++) {
+      const fora = x >= m.wallR && x < m.fullX,
         base = fora ? PAL.floorOut : PAL.floorFull;
       let v = (hash(x, y) - 0.5) * 7,
         nivel = 0;
@@ -281,16 +283,13 @@ function montarFixa() {
       d[i + 3] = 255;
     }
   fg.putImageData(img, 0, 0);
-  // piso de ladrilho do galpão (3 variações)
-  for (let y = 5 * G; y < m.wallB; y += 48)
-    for (let x = G; x < m.wallR; x += 48) if (!spr("piso-" + Math.floor(hash(x, y) * 3), x, y, fg)) p(x, y, 48, 48, "#f0e0b8");
   // faixa amarela do corredor de passagem e marcações dos corredores
   for (let y = SY + G; y < m.wallB - G; y += 8) p(SX - G - 2, y, 2, 4, PAL.amber);
-  for (const b of m.blocks) for (let x = b.x + G; x < b.x + G + b.l.length * RW; x += 8) p(x, b.y + BLOCO_H - 4, 4, 1, "#d8b870");
+  for (const b of m.blocks) for (let x = b.x + G; x < b.x + G + b.l.length * RW; x += 8) p(x, b.y + BLOCO_H - 4, 4, 1, "#8a84b0");
   // área de expansão: tracejada
   if (m.novo) {
     const n = m.novo,
-      c = "#b89868";
+      c = "#8a84b0";
     for (let x = n.x + G; x < n.x + n.w - G; x += 6) {
       p(x, n.y + 2 * G, 3, 1, c);
       p(x, n.y + 2 * G + RH, 3, 1, c);
@@ -304,13 +303,12 @@ function montarFixa() {
     p(cx - 4, cy, 9, 1, c);
     p(cx, cy - 4, 1, 9, c);
   }
-  // parede do fundo: madeira no alto e painéis verdes com rodapé
-  p(0, 0, m.wallR + G, 5 * G, PAL.teal);
-  for (let x = 0; x < m.wallR + G; x += 32) if (!spr("parede-base", x, 8, fg)) p(x, 8, 32, 32, PAL.teal);
-  p(0, 0, m.wallR + G, 8, PAL.woodD);
-  p(0, 6, m.wallR + G, 2, PAL.wood);
-  p(0, 5 * G - 1, m.wallR + G, 1, PAL.ink);
-  p(0, 5 * G, m.wallR, 3, "rgba(120,90,40,.25)");
+  // parede do fundo: a mesma do Full (roxo escuro com frisos), sem a faixa amarela
+  p(0, 0, m.wallR + G, 5 * G, PAL.wall);
+  p(0, 0, m.wallR + G, 3, PAL.wallL);
+  for (let x = 0; x < m.wallR + G; x += 4) p(x + 1, 15, 1, 5 * G - 19, PAL.wallL);
+  p(0, 5 * G - 1, m.wallR + G, 1, "#141221");
+  p(0, 5 * G, m.wallR, 3, "rgba(0,0,0,.3)");
   // janelas
   for (let x = 5 * G; x < m.wallR - 6 * G; x += 12 * G) {
     p(x, 10, 26, 20, PAL.ink);
@@ -319,16 +317,15 @@ function montarFixa() {
     p(x + 1, 19, 24, 2, PAL.ink);
     for (let k = 0; k < 4; k++) p(x + 3 + k, 13 + k, 1, 1, "#e0f8ff");
   }
-  // laterais e frente
-  p(0, 5 * G, G, m.H - 5 * G, PAL.teal);
-  p(G - 1, 5 * G, 1, m.H - 5 * G, PAL.ink);
-  p(m.wallR, 5 * G, G, m.H - 5 * G, PAL.teal);
-  p(m.wallR, 5 * G, 1, m.H - 5 * G, PAL.ink);
-  p(0, m.wallB, m.wallR + G, G, PAL.woodD);
-  p(0, m.wallB, m.wallR + G, 1, PAL.ink);
-  p(0, m.wallB + 2, m.wallR + G, 1, PAL.wood);
+  // laterais e frente: mesma parede do Full
+  p(0, 5 * G, G, m.H - 5 * G, PAL.wall);
+  p(G - 1, 5 * G, 1, m.H - 5 * G, "#141221");
+  p(m.wallR, 5 * G, G, m.H - 5 * G, PAL.wall);
+  p(m.wallR, 5 * G, 1, m.H - 5 * G, "#141221");
+  p(0, m.wallB, m.wallR + G, G, PAL.wall);
+  p(0, m.wallB, m.wallR + G, 1, "#141221");
   // porta do ML (parede esquerda) e doca (parede direita)
-  p(0, m.doorML.y, G, m.doorML.h, PAL.ink);
+  p(0, m.doorML.y, G, m.doorML.h, "#141221");
   p(m.wallR, m.doca.y - 2, G, m.doca.h + 4, PAL.ink);
   p(m.wallR + 1, m.doca.y, G - 2, m.doca.h, "#c8c0d0");
   for (let y = m.doca.y + 2; y < m.doca.y + m.doca.h; y += 4) p(m.wallR + 2, y, G - 4, 1, "#a8a0b8");
