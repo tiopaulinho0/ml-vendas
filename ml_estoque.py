@@ -340,6 +340,8 @@ def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=
             "criado_em": criado, "full_ml": full, "ml_status": order.get("status"), "envio_id": str(sid) if sid else None,
             "envio_status": (ship or {}).get("status"), "envio_substatus": (ship or {}).get("substatus"),
             "limite_em": None if full else _limite(conn, cli, ship, sid), "etapa": etapa}, origem)
+        if etapa == "env" and not full:
+            _gravar_despacho(conn, str(order["id"]), chave, ship)
         if full and not existe:
             atualizar_item(conn, cfg, item["id"], None, cli)  # o saldo do Full muda com a venda; o número vem do ML
     return novos
@@ -362,11 +364,39 @@ def pedidos_recentes(conn, cfg, dias=2, forcar=False, cli=None):
     return n
 
 
+def _data_despacho(ship):
+    """Quando o pedido saiu das mãos do vendedor, pelo histórico do envio no ML (entregue na agência, coletado
+    ou enviado). None se o ML não informar."""
+    datas = []
+    for h in (ship or {}).get("substatus_history") or []:
+        if h.get("substatus") in JA_DESPACHADO or h.get("status") in ENVIADO:
+            datas.append(h.get("date"))
+    datas.append(((ship or {}).get("status_history") or {}).get("date_shipped"))
+    datas = [ep.iso(d) for d in datas if d]
+    return min(datas) if datas else None
+
+
+def _gravar_despacho(conn, oid, chave, ship):
+    """Grava a data real de despacho e refaz a marca de atraso com o prazo certo (corrige pedidos que o app só
+    soube depois que saíram, ou que foram marcados com um prazo errado)."""
+    quando = _data_despacho(ship)
+    if not quando:
+        return
+    o = ep._uma(conn, "SELECT limite_em FROM ep_pedidos WHERE conta_id=? AND id=? AND chave=?", (conn.conta, oid, chave))
+    if not o:
+        return
+    atrasado = 1 if o["limite_em"] and quando > o["limite_em"] else 0
+    conn.execute("UPDATE ep_pedidos SET enviado_em=?, atrasado=? WHERE conta_id=? AND id=? AND chave=?",
+                 (quando, atrasado, conn.conta, oid, chave))
+    conn.commit()
+
+
 def revisar_abertos(conn, cfg, cli=None, limite=80):
     """Relê no ML os pedidos ainda não enviados (corrige prazo e etapa de pedidos gravados antes)."""
     cli = cli or ml_api.Cliente(conn, cfg)
     ids = [r["id"] for r in ep._linhas(conn, "SELECT DISTINCT id FROM ep_pedidos WHERE conta_id=? AND full_ml=0 "
-                                             "AND etapa IN ('venda','nf','sep') LIMIT ?", (conn.conta, int(limite)))]
+                                             "AND (etapa IN ('venda','nf','sep') OR (etapa='env' AND atrasado=1 AND criado_em>=?)) LIMIT ?",
+                    (conn.conta, ep.iso(datetime.now(timezone.utc) - timedelta(days=15)), int(limite)))]
     for oid in ids:
         processar_pedido(conn, cfg, oid, "API ML", cli)
     return len(ids)
