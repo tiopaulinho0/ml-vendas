@@ -22,7 +22,10 @@ export default function Login() {
     setEnviando(true);
     try {
       salvarSessao(await api.login(usuario, senha));
-      router.replace("/");
+      // ?volta=/estoque leva de volta para onde a pessoa estava (só caminhos deste site)
+      const volta = new URLSearchParams(window.location.search).get("volta") || "/";
+      if (volta.startsWith("/estoque")) window.location.href = volta;
+      else router.replace(volta.startsWith("/") && !volta.startsWith("//") ? volta : "/");
     } catch (err) {
       setErro((err as Error).message);
     } finally {

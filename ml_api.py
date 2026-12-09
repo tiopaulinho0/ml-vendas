@@ -140,9 +140,18 @@ class Cliente:
         self.s = requests.Session()
 
     def get(self, caminho, params=None, headers=None):
+        return self._pedir("GET", caminho, params=params, headers=headers)
+
+    def post(self, caminho, corpo, headers=None):
+        return self._pedir("POST", caminho, corpo=corpo, headers=headers)
+
+    def put(self, caminho, corpo, headers=None):
+        return self._pedir("PUT", caminho, corpo=corpo, headers=headers)
+
+    def _pedir(self, metodo, caminho, params=None, corpo=None, headers=None):
         for tentativa in range(4):
             h = {"Authorization": f"Bearer {_access_token(self.conn, self.cfg)}", **(headers or {})}
-            r = self.s.get(f"{API}{caminho}", params=params, headers=h, timeout=30)
+            r = self.s.request(metodo, f"{API}{caminho}", params=params, json=corpo, headers=h, timeout=30)
             if r.status_code == 429 or r.status_code >= 500:  # limite de chamadas ou instabilidade
                 time.sleep(2 * (tentativa + 1))
                 continue
@@ -152,9 +161,12 @@ class Cliente:
                     t["expira"] = 0
                     core.gravar_config(self.conn, TOKENS, json.dumps(t))
                 continue
-            if r.status_code != 200:
-                raise ErroML(f"Erro {r.status_code} em {caminho}: {r.text[:200]}")
-            return r.json()
+            if r.status_code not in (200, 201):
+                raise ErroML(f"Erro {r.status_code} em {caminho}: {r.text[:300]}")
+            try:
+                return r.json()
+            except ValueError:
+                return {}
         raise ErroML(f"O Mercado Livre não respondeu em {caminho}. Tente de novo em alguns minutos.")
 
 

@@ -1,0 +1,437 @@
+"""Estoque Pixel x Mercado Livre: anúncios, pedidos, perguntas, avisos (webhooks) e envio do disponível.
+
+Fluxo dos avisos
+1. O Mercado Livre avisa o site na Vercel (POST /api/ml/notificacoes). O site só grava o aviso na tabela
+   ml_notificacoes e responde 200 na hora (o ML exige resposta rápida) e acorda este servidor.
+2. processar_fila() lê os avisos pendentes, consulta o recurso no ML (o aviso só diz o que mudou) e atualiza
+   pedidos, perguntas e anúncios. Depois recalcula o disponível e, se o envio estiver ligado, manda ao ML.
+
+O envio do disponível começa DESLIGADO (modo ensaio): o app calcula e mostra o que enviaria. Ele só altera os
+anúncios no ML depois que a pessoa liga em Configurações.
+"""
+import json
+from datetime import datetime, timedelta, timezone
+
+import core
+import estoque as ep
+import ml_api
+from ml_api import ErroML
+
+MAX_ENVIOS_POR_VEZ = 60
+TOPICOS = ("orders_v2", "orders", "questions", "items", "shipments")
+
+
+def _seller(conn, cfg):
+    t = ml_api.tokens(conn)
+    if not t:
+        raise ErroML("O app não está conectado ao Mercado Livre.")
+    return t.get("user_id") or ml_api.conta(conn, cfg)["id"]
+
+
+def _get_ou_none(cli, caminho, params=None, headers=None):
+    try:
+        return cli.get(caminho, params, headers)
+    except ErroML as e:
+        if str(e).startswith(("Erro 404", "Erro 403", "Erro 410")):
+            return None
+        raise
+
+
+# --------------------------------------------------------------------------- anúncios
+def _sku_de(obj):
+    if obj.get("seller_custom_field"):
+        return str(obj["seller_custom_field"]).strip()
+    for a in obj.get("attributes") or []:
+        if a.get("id") == "SELLER_SKU" and a.get("value_name"):
+            return str(a["value_name"]).strip()
+    return None
+
+
+def item_para_anuncios(item):
+    """Um item do ML vira um anúncio no app; se tiver variações, cada variação vira um anúncio próprio
+    (cada uma tem o seu disponível no ML)."""
+    full = ((item.get("shipping") or {}).get("logistic_type") == "fulfillment")
+    base = {"item_id": item["id"], "titulo": item.get("title") or item["id"], "origem": "full" if full else "dep",
+            "status": item.get("status"), "permalink": item.get("permalink"),
+            "thumbnail": (item.get("secure_thumbnail") or item.get("thumbnail") or "").replace("http://", "https://", 1)}
+    vs = item.get("variations") or []
+    if not vs:
+        return [{**base, "chave": item["id"], "variacao_id": "", "variacao_nome": None, "sku_ml": _sku_de(item),
+                 "qtd_ml": item.get("available_quantity")}]
+    out = []
+    for v in vs:
+        nome = " / ".join(str(a.get("value_name")) for a in v.get("attribute_combinations") or [] if a.get("value_name"))
+        out.append({**base, "chave": f"{item['id']}-{v['id']}", "variacao_id": str(v["id"]), "variacao_nome": nome or None,
+                    "sku_ml": _sku_de(v) or _sku_de(item), "qtd_ml": v.get("available_quantity")})
+    return out
+
+
+def _gravar_item(conn, item, origem_evento=None):
+    novos = 0
+    for d in item_para_anuncios(item):
+        novos += ep.gravar_anuncio_ml(conn, d, origem_evento)
+    conn.commit()
+    return novos
+
+
+def atualizar_item(conn, cfg, item_id, origem_evento="webhook ML", cli=None):
+    cli = cli or ml_api.Cliente(conn, cfg)
+    item = _get_ou_none(cli, f"/items/{item_id}", {"include_attributes": "all"})
+    if not item:
+        return 0
+    return _gravar_item(conn, item, origem_evento)
+
+
+def _ids_do_vendedor(cli, seller, status):
+    ids, scroll = [], None
+    while True:
+        p = {"search_type": "scan", "limit": 100, "status": status}
+        if scroll:
+            p["scroll_id"] = scroll
+        r = cli.get(f"/users/{seller}/items/search", p)
+        res = r.get("results") or []
+        ids += res
+        scroll = r.get("scroll_id")
+        if not res or not scroll:
+            break
+    return ids
+
+
+def importar_anuncios(conn, cfg):
+    """Traz todos os anúncios ativos e pausados do vendedor. Os novos chegam com sugestão de composição."""
+    ep.garantir(conn)
+    cli = ml_api.Cliente(conn, cfg)
+    seller = _seller(conn, cfg)
+    ids = []
+    for st in ("active", "paused"):
+        ids += _ids_do_vendedor(cli, seller, st)
+    ids = list(dict.fromkeys(ids))
+    novos = 0
+    for i in range(0, len(ids), 20):
+        r = cli.get("/items", {"ids": ",".join(ids[i:i + 20]), "include_attributes": "all"})
+        for x in r if isinstance(r, list) else []:
+            if x.get("code") == 200 and (x.get("body") or {}).get("id"):
+                novos += _gravar_item(conn, x["body"])
+    if not ep.config(conn, "ep_inicio"):
+        core.gravar_config(conn, "ep_inicio", ep.agora())
+    if novos:
+        ep.evento(conn, "importados", f"{novos} anúncio(s) importados do Mercado Livre", {"n": novos}, "API ML")
+        conn.commit()
+    return {"anuncios": len(ids), "novos": novos}
+
+
+# --------------------------------------------------------------------------- pedidos
+ENVIADO = ("shipped", "delivered", "not_delivered")
+
+
+def etapa_do_pedido(order, ship):
+    if order.get("status") in ("cancelled", "invalid"):
+        return "cancelada"
+    if not ship:
+        return "venda"
+    st, sub = ship.get("status"), ship.get("substatus")
+    full = ship.get("logistic_type") == "fulfillment"
+    if st == "cancelled":
+        return "cancelada"
+    if st in ENVIADO:
+        return "env"
+    if full:
+        return "venda"
+    if st == "ready_to_ship":
+        return "nf" if sub == "invoice_pending" else "sep"
+    return "venda"
+
+
+def _limite(ship):
+    if not ship:
+        return None
+    for caminho in (("shipping_option", "estimated_handling_limit", "date"),
+                    ("lead_time", "estimated_handling_limit", "date")):
+        v = ship
+        for k in caminho:
+            v = (v or {}).get(k) if isinstance(v, dict) else None
+        if v:
+            try:
+                return ep.iso(v)
+            except ValueError:
+                pass
+    return None
+
+
+def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=False, order=None):
+    """Lê o pedido (e o envio) no ML e atualiza o app. Pedidos criados antes do início do app são ignorados,
+    a não ser em 'forcar' (pedidos abertos trazidos na importação inicial)."""
+    cli = cli or ml_api.Cliente(conn, cfg)
+    order = order or _get_ou_none(cli, f"/orders/{order_id}")
+    if not order:
+        return 0
+    criado = ep.iso(order.get("date_created")) or ep.agora()
+    inicio = ep.config(conn, "ep_inicio")
+    sid = (order.get("shipping") or {}).get("id")
+    ship = _get_ou_none(cli, f"/shipments/{sid}") if sid else None
+    if ship and not ship.get("logistic_type"):
+        ship["logistic_type"] = (ship.get("logistic") or {}).get("type")
+    etapa = etapa_do_pedido(order, ship)
+    novos = 0
+    for it in order.get("order_items") or []:
+        item = it.get("item") or {}
+        if not item.get("id"):
+            continue
+        chave = f"{item['id']}-{item['variation_id']}" if item.get("variation_id") else item["id"]
+        existe = ep._uma(conn, "SELECT etapa FROM ep_pedidos WHERE conta_id=? AND id=? AND chave=?",
+                         (conn.conta, str(order["id"]), chave))
+        if not existe and not forcar and (not inicio or criado < inicio):
+            continue  # venda de antes do app começar a contar o estoque
+        if not existe and forcar and etapa in ("env", "cancelada"):
+            continue  # na importação inicial só entram os pedidos ainda não enviados
+        if not ep._uma(conn, "SELECT chave FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave)):
+            atualizar_item(conn, cfg, item["id"], origem, cli)
+        a = ep._uma(conn, "SELECT origem FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave))
+        full = (ship or {}).get("logistic_type") == "fulfillment" or (a or {}).get("origem") == "full"
+        novos += ep.gravar_pedido(conn, {
+            "id": str(order["id"]), "chave": chave, "qtd": int(it.get("quantity") or 1), "titulo": item.get("title"),
+            "criado_em": criado, "full_ml": full, "ml_status": order.get("status"), "envio_id": str(sid) if sid else None,
+            "envio_status": (ship or {}).get("status"), "envio_substatus": (ship or {}).get("substatus"),
+            "limite_em": None if full else _limite(ship), "etapa": etapa}, origem)
+    return novos
+
+
+def pedidos_recentes(conn, cfg, dias=2, forcar=False, cli=None):
+    cli = cli or ml_api.Cliente(conn, cfg)
+    seller = _seller(conn, cfg)
+    desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%S.000-00:00")
+    n, offset = 0, 0
+    while True:
+        r = cli.get("/orders/search", {"seller": seller, "order.date_created.from": desde, "sort": "date_desc",
+                                       "limit": 50, "offset": offset})
+        res = r.get("results") or []
+        for o in res:
+            n += processar_pedido(conn, cfg, o["id"], "API ML", cli, forcar=forcar, order=o)
+        offset += len(res)
+        if not res or offset >= (r.get("paging") or {}).get("total", 0) or offset >= 500:
+            break
+    return n
+
+
+# --------------------------------------------------------------------------- perguntas
+def _pergunta(q):
+    ans = q.get("answer") or {}
+    return {"id": str(q["id"]), "item_id": q.get("item_id"), "texto": q.get("text"),
+            "criado_em": ep.iso(q.get("date_created")), "status": q.get("status"),
+            "resposta": ans.get("text"), "respondida_em": ep.iso(ans.get("date_created")) if ans.get("date_created") else None}
+
+
+def processar_pergunta(conn, cfg, qid, origem="webhook ML", cli=None):
+    cli = cli or ml_api.Cliente(conn, cfg)
+    q = _get_ou_none(cli, f"/questions/{qid}", {"api_version": 4})
+    if not q or q.get("status") in ("DELETED", "BANNED", "DISABLED"):
+        ep.apagar_pergunta(conn, qid)
+        return
+    ep.gravar_pergunta(conn, _pergunta(q), origem)
+
+
+def perguntas_abertas(conn, cfg, cli=None):
+    cli = cli or ml_api.Cliente(conn, cfg)
+    seller = _seller(conn, cfg)
+    vistas, offset = set(), 0
+    while True:
+        r = cli.get("/questions/search", {"seller_id": seller, "status": "UNANSWERED", "api_version": 4,
+                                          "limit": 50, "offset": offset, "sort_fields": "date_created", "sort_types": "DESC"})
+        qs = r.get("questions") or []
+        for q in qs:
+            vistas.add(str(q["id"]))
+            ep.gravar_pergunta(conn, _pergunta(q), "API ML")
+        offset += len(qs)
+        if not qs or offset >= r.get("total", 0) or offset >= 500:
+            break
+    # as que o app achava abertas e não vieram: foram respondidas ou apagadas fora do app
+    for q in ep._linhas(conn, "SELECT id FROM ep_perguntas WHERE conta_id=? AND status='UNANSWERED'", (conn.conta,)):
+        if q["id"] not in vistas:
+            processar_pergunta(conn, cfg, q["id"], "API ML", cli)
+    return len(vistas)
+
+
+def responder(conn, cfg, qid, texto):
+    texto = (texto or "").strip()
+    if not texto:
+        raise ep.ErroEstoque("Escreva a resposta antes de enviar")
+    if len(texto) > 2000:
+        raise ep.ErroEstoque("A resposta pode ter no máximo 2000 caracteres")
+    ml_api.Cliente(conn, cfg).post("/answers", {"question_id": int(qid), "text": texto})
+    ep.marcar_respondida_app(conn, qid, texto)
+
+
+# --------------------------------------------------------------------------- envio do disponível
+def enviar_disponivel(conn, cfg, limite=MAX_ENVIOS_POR_VEZ):
+    """Manda ao ML o disponível calculado dos anúncios que mudaram. Só com o envio ligado."""
+    if not cfg or not ep.sync_ativo(conn) or not ml_api.tokens(conn):
+        return {"enviados": [], "erros": [], "faltam": 0}
+    pend = ep.pendentes_envio(conn)
+    por_item = {}
+    for a in pend:
+        por_item.setdefault(a["item_id"], []).append(a)
+    cli = ml_api.Cliente(conn, cfg)
+    enviados, erros, feitos = [], [], 0
+    todos = {a["chave"]: a for a in ep.anuncios(conn)}
+    for item_id, lista in por_item.items():
+        if feitos >= limite:
+            break
+        feitos += 1
+        try:
+            if any(a["variacao_id"] for a in lista):
+                item = cli.get(f"/items/{item_id}")
+                vs = []
+                for v in item.get("variations") or []:
+                    a = todos.get(f"{item_id}-{v['id']}")
+                    q = a["calculado"] if a and a["comp"] and a["calculado"] is not None else v.get("available_quantity", 0)
+                    vs.append({"id": v["id"], "available_quantity": int(q)})
+                cli.put(f"/items/{item_id}", {"variations": vs})
+            else:
+                cli.put(f"/items/{item_id}", {"available_quantity": int(lista[0]["calculado"])})
+            for a in lista:
+                conn.execute("UPDATE ep_anuncios SET enviado=?, enviado_em=?, erro_envio=NULL, qtd_ml=? WHERE conta_id=? "
+                             "AND chave=?", (a["calculado"], ep.agora(), a["calculado"], conn.conta, a["chave"]))
+                enviados.append(f"{a['chave']} = {a['calculado']}")
+        except ErroML as e:
+            for a in lista:
+                conn.execute("UPDATE ep_anuncios SET erro_envio=? WHERE conta_id=? AND chave=?",
+                             (str(e)[:300], conn.conta, a["chave"]))
+                erros.append(a["chave"])
+        conn.commit()
+    if enviados:
+        ep.evento(conn, "sync", "Disponível enviado ao Mercado Livre: " + ", ".join(enviados[:12])
+                  + (f" e mais {len(enviados) - 12}" if len(enviados) > 12 else ""), {"ch": "ml", "n": len(enviados)}, "sync")
+    if erros:
+        ep.evento(conn, "erro_sync", f"O Mercado Livre recusou o disponível de {len(erros)} anúncio(s): "
+                  + ", ".join(erros[:6]), {"chaves": erros}, "sync")
+    conn.commit()
+    return {"enviados": enviados, "erros": erros, "faltam": max(0, len(por_item) - feitos)}
+
+
+def depois(conn, cfg, causa=None):
+    """Depois de qualquer mudança: recalcula o disponível e envia ao ML o que mudou (se ligado)."""
+    mud = ep.recalcular(conn, causa)
+    conn.commit()
+    r = enviar_disponivel(conn, cfg) if cfg else {"enviados": [], "erros": [], "faltam": 0}
+    return {"mudancas": mud, **r}
+
+
+# --------------------------------------------------------------------------- fila de avisos
+def _contas_por_usuario_ml(conn):
+    out = {}
+    for r in ep._linhas(conn, "SELECT conta_id, valor FROM config WHERE chave=?", (ml_api.TOKENS,)):
+        try:
+            uid = json.loads(r["valor"]).get("user_id")
+        except (TypeError, ValueError):
+            uid = None
+        if uid:
+            out[str(uid)] = int(r["conta_id"])
+    return out
+
+
+def _na_conta(conn, conta):
+    c = core.Banco(url=conn.url, path=conn.path, conta=conta, con=conn.con)
+    c.versao_tabelas = core.VERSAO_TABELAS
+    c.versao_estoque = ep.VERSAO
+    return c
+
+
+def processar_fila(conn, cfg, so_conta=None, limite=60):
+    """Processa os avisos pendentes do ML. Com 'so_conta', só os da conta indicada."""
+    ep.garantir(conn)
+    if conn.pg:
+        cur = conn.con.cursor()
+        cur.execute("SELECT pg_try_advisory_lock(990001)")
+        if not cur.fetchone()[0]:
+            conn.con.commit()
+            return {"processados": 0, "ocupado": True}
+        conn.con.commit()
+    try:
+        return _processar_fila(conn, cfg, so_conta, limite)
+    finally:
+        if conn.pg:
+            conn.execute("SELECT pg_advisory_unlock(990001)")
+            conn.con.commit()
+
+
+def _processar_fila(conn, cfg, so_conta, limite):
+    contas = _contas_por_usuario_ml(conn)
+    pend = ep._linhas(conn, "SELECT id, ml_user_id, topico, recurso FROM ml_notificacoes WHERE processado_em IS NULL "
+                            "AND tentativas < 5 ORDER BY id LIMIT ?", (int(limite) * 4,))
+    feitos, vistos = 0, set()
+    por_conta = {}
+    for n in pend:
+        conta = contas.get(str(n["ml_user_id"]))
+        if conta is None:
+            conn.execute("UPDATE ml_notificacoes SET processado_em=?, erro=? WHERE id=?",
+                         (ep.agora(), "usuário do ML sem conta conectada", n["id"]))
+            continue
+        if so_conta is not None and conta != int(so_conta):
+            continue
+        por_conta.setdefault(conta, []).append(n)
+    conn.commit()
+    for conta, lista in por_conta.items():
+        c = _na_conta(conn, conta)
+        cli = ml_api.Cliente(c, cfg)
+        for n in lista[:limite]:
+            chave = (n["topico"], n["recurso"])
+            try:
+                if chave not in vistos:
+                    vistos.add(chave)
+                    _tratar(c, cfg, cli, n["topico"] or "", n["recurso"] or "")
+                c.execute("UPDATE ml_notificacoes SET processado_em=?, erro=NULL WHERE id=?", (ep.agora(), n["id"]))
+                feitos += 1
+            except Exception as e:  # noqa: BLE001 - um aviso com problema não trava a fila
+                try:
+                    c.con.rollback()
+                except Exception:
+                    pass
+                c.execute("UPDATE ml_notificacoes SET tentativas=tentativas+1, erro=? WHERE id=?", (str(e)[:300], n["id"]))
+            c.commit()
+        depois(c, cfg)
+    # limpeza: avisos já processados há mais de 7 dias
+    conn.execute("DELETE FROM ml_notificacoes WHERE processado_em IS NOT NULL AND processado_em < ?",
+                 (ep.iso(datetime.now(timezone.utc) - timedelta(days=7)),))
+    conn.commit()
+    return {"processados": feitos}
+
+
+def _tratar(conn, cfg, cli, topico, recurso):
+    rid = recurso.rstrip("/").split("/")[-1].split("?")[0]
+    if topico in ("orders_v2", "orders"):
+        processar_pedido(conn, cfg, rid, "webhook ML", cli)
+    elif topico == "questions":
+        processar_pergunta(conn, cfg, rid, "webhook ML", cli)
+    elif topico == "items":
+        atualizar_item(conn, cfg, rid, "webhook ML", cli)
+    elif topico == "shipments":
+        pedidos = ep._linhas(conn, "SELECT DISTINCT id FROM ep_pedidos WHERE conta_id=? AND envio_id=?", (conn.conta, rid))
+        if pedidos:
+            for p in pedidos:
+                processar_pedido(conn, cfg, p["id"], "webhook ML", cli)
+        else:
+            s = _get_ou_none(cli, f"/shipments/{rid}")
+            if s and s.get("order_id"):
+                processar_pedido(conn, cfg, s["order_id"], "webhook ML", cli)
+
+
+def gravar_aviso(conn, corpo):
+    """Grava um aviso do ML na fila (usado quando o aviso chega direto neste servidor)."""
+    ep.garantir(conn)
+    if (corpo.get("topic") or "") not in TOPICOS:
+        return False
+    conn.execute("INSERT INTO ml_notificacoes(recebido_em, ml_user_id, topico, recurso) VALUES (?,?,?,?)",
+                 (ep.agora(), str(corpo.get("user_id") or ""), corpo.get("topic"), str(corpo.get("resource") or "")[:300]))
+    conn.commit()
+    return True
+
+
+def novidades(conn, cfg, dias=2):
+    """Botão 'Buscar novidades no ML': confere pedidos e perguntas recentes direto na API (cobre avisos perdidos)."""
+    ep.garantir(conn)
+    cli = ml_api.Cliente(conn, cfg)
+    if not ep.config(conn, "ep_inicio"):
+        core.gravar_config(conn, "ep_inicio", ep.agora())
+    n = pedidos_recentes(conn, cfg, dias, cli=cli)
+    q = perguntas_abertas(conn, cfg, cli)
+    return {"pedidos_novos": n, "perguntas_abertas": q}

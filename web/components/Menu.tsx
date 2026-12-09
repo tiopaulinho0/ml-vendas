@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { sair, type Eu } from "@/lib/api";
 import { textoAtualizado } from "@/lib/formato";
-import { IconeCalculadora, IconeCancelada, IconeLink, IconeLista, IconeMarca, IconeMoeda, IconeTrofeu, IconeVisao } from "./Icones";
+import { IconeCaixas, IconeCalculadora, IconeCancelada, IconeLink, IconeLista, IconeMarca, IconeMoeda, IconeTrofeu, IconeVisao } from "./Icones";
 
 const ITENS = [
   { href: "/", nome: "Visão geral", Icone: IconeVisao },
@@ -34,6 +34,10 @@ export default function Menu({ eu, semCusto }: { eu: Eu | null; semCusto?: numbe
           </Link>
         );
       })}
+      <a href="/estoque" className="item">
+        <IconeCaixas cor="currentColor" />
+        <span className="rotulo-longo">Estoque pixel</span><span className="rotulo-curto" hidden>Estoque</span>
+      </a>
       <div className="menu-rodape">
         <div><span className={`ponto${eu?.mercado_livre ? "" : " off"}`} />{eu?.mercado_livre ? "Mercado Livre conectado" : "Mercado Livre não conectado"}</div>
         {atualizado ? <div>{atualizado}</div> : null}

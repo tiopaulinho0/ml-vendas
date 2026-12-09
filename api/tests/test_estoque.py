@@ -1,0 +1,333 @@
+"""Testes do Estoque Pixel: regras de estoque, fluxo de pedidos, Full, perguntas, fila de avisos do ML e envio
+do disponível. O Mercado Livre é simulado por _MLFalso (nenhum dado real). O de Postgres roda no GitHub Actions
+(TEST_PG_URL); sem ela, é pulado."""
+import copy
+import json
+import os
+import sys
+import tempfile
+
+import pytest
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, AQUI)
+sys.path.insert(0, os.path.dirname(AQUI))
+sys.path.insert(0, os.path.dirname(os.path.dirname(AQUI)))
+
+import core  # noqa: E402
+import estoque as ep  # noqa: E402
+import ml_api  # noqa: E402
+import ml_estoque as mle  # noqa: E402
+
+CFG = {"app_id": "123", "client_secret": "s", "redirect_uri": "https://x/integracoes"}
+SELLER = 999
+
+ITENS = {
+    "MLB1": {"id": "MLB1", "title": "Pote hermético 500 ml", "status": "active", "available_quantity": 3,
+             "seller_custom_field": "POTE-500", "shipping": {"logistic_type": "cross_docking"}, "variations": []},
+    "MLB2": {"id": "MLB2", "title": "Kit 2 potes herméticos 500 ml", "status": "active", "available_quantity": 1,
+             "shipping": {"logistic_type": "cross_docking"}, "variations": []},
+    "MLB3": {"id": "MLB3", "title": "Kit 2 potes (Full)", "status": "active", "available_quantity": 7,
+             "shipping": {"logistic_type": "fulfillment"}, "variations": []},
+    "MLB4": {"id": "MLB4", "title": "Tampa avulsa", "status": "active", "shipping": {"logistic_type": "cross_docking"},
+             "variations": [{"id": 41, "available_quantity": 2, "attribute_combinations": [{"value_name": "Azul"}],
+                             "attributes": [{"id": "SELLER_SKU", "value_name": "TAMPA-AZ"}]},
+                            {"id": 42, "available_quantity": 5, "attribute_combinations": [{"value_name": "Rosa"}],
+                             "attributes": [{"id": "SELLER_SKU", "value_name": "TAMPA-RS"}]}]},
+}
+
+
+class _MLFalso:
+    """Simula a API do ML guardando o que foi alterado."""
+    dados = {}
+    puts = []
+    posts = []
+
+    def __init__(self, conn, cfg):
+        pass
+
+    @classmethod
+    def reset(cls):
+        cls.dados = {f"/items/{k}": copy.deepcopy(v) for k, v in ITENS.items()}
+        cls.puts, cls.posts = [], []
+
+    def get(self, caminho, params=None, headers=None):
+        if caminho == f"/users/{SELLER}/items/search":
+            ids = [k for k, v in ITENS.items() if v["status"] == params["status"]]
+            return {"results": [] if params.get("scroll_id") else ids, "scroll_id": None if params.get("scroll_id") else "s1"}
+        if caminho == "/items":
+            return [{"code": 200, "body": self.dados[f"/items/{i}"]} for i in params["ids"].split(",")]
+        if caminho == "/orders/search":
+            return {"results": [v for k, v in self.dados.items() if k.startswith("/orders/")], "paging": {"total": 0}}
+        if caminho == "/questions/search":
+            qs = [v for k, v in self.dados.items() if k.startswith("/questions/") and v["status"] == "UNANSWERED"]
+            return {"questions": qs, "total": len(qs)}
+        if caminho not in self.dados:
+            raise ml_api.ErroML(f"Erro 404 em {caminho}: not_found")
+        return copy.deepcopy(self.dados[caminho])
+
+    def put(self, caminho, corpo, headers=None):
+        type(self).puts.append((caminho, corpo))
+        return {}
+
+    def post(self, caminho, corpo, headers=None):
+        type(self).posts.append((caminho, corpo))
+        return {}
+
+
+@pytest.fixture
+def conn(monkeypatch, tmp_path):
+    _MLFalso.reset()
+    monkeypatch.setattr(ml_api, "Cliente", _MLFalso)
+    c = core.conectar(path=str(tmp_path / "ep.db"))
+    ep.garantir(c)
+    core.gravar_config(c, ml_api.TOKENS, json.dumps({"access_token": "x", "user_id": SELLER, "expira": 9e12}))
+    return c
+
+
+def _pedido(oid, item, qtd=1, status="paid", ship=None, var=None, data="2030-01-01T10:00:00.000-03:00"):
+    _MLFalso.dados[f"/orders/{oid}"] = {"id": oid, "status": status, "date_created": data,
+                                        "shipping": {"id": 7000 + oid} if ship else {},
+                                        "order_items": [{"item": {"id": item, "title": "x", "variation_id": var}, "quantity": qtd}]}
+    if ship:
+        _MLFalso.dados[f"/shipments/{7000 + oid}"] = {"id": 7000 + oid, "order_id": oid, **ship}
+
+
+def _base(conn):
+    d1 = ep.criar_deposito(conn, "Depósito Centro", "Rua A, 1")
+    d2 = ep.criar_deposito(conn, "Depósito Norte", "Rua B, 2")
+    ep.criar_produto(conn, "POTE-500", "Pote hermético 500 ml", d1["id"], 10)
+    mle.importar_anuncios(conn, CFG)
+    core.gravar_config(conn, "ep_inicio", "2020-01-01T00:00:00Z")
+    return d1, d2
+
+
+def _anuncio(conn, chave):
+    return next(a for a in ep.anuncios(conn) if a["chave"] == chave)
+
+
+def test_importa_anuncios_com_variacoes_e_sugestao(conn):
+    _base(conn)
+    chaves = {a["chave"] for a in ep.anuncios(conn)}
+    assert chaves == {"MLB1", "MLB2", "MLB3", "MLB4-41", "MLB4-42"}
+    a1, a2, a3 = _anuncio(conn, "MLB1"), _anuncio(conn, "MLB2"), _anuncio(conn, "MLB3")
+    assert a1["sug"] == [{"sku": "POTE-500", "u": 1}] and a1["confianca"] == "alta"  # pelo SKU do ML
+    assert a2["sug"] == [{"sku": "POTE-500", "u": 2}] and a2["confianca"] == "alta"  # "Kit 2 potes"
+    assert _anuncio(conn, "MLB3")["confianca"] == "media"  # poucas palavras do produto no título: confira
+    assert a3["origem"] == "full" and a3["qtd_ml"] == 7
+    assert _anuncio(conn, "MLB4-42")["variacao_nome"] == "Rosa"
+    assert not a1["comp"]  # sugestão não vale até aceitar
+
+
+def test_sugestao_escolhe_o_produto_certo():
+    prods = [{"sku": "POTE-500", "nome": "Pote hermético 500 ml"}, {"sku": "POTE-1L", "nome": "Pote hermético 1 litro"},
+             {"sku": "TAMPA-AZ", "nome": "Tampa azul"}, {"sku": "LAPIS-HB", "nome": "Lápis grafite HB"}]
+    assert ep.sugerir("Kit 3 potes herméticos 500 ml", prods) == ([{"sku": "POTE-500", "u": 3}], "alta")
+    assert ep.sugerir("Pote hermético 1 Litro", prods) == ([{"sku": "POTE-1L", "u": 1}], "alta")
+    assert ep.sugerir("Lápis HB caixa com 12", prods) == ([{"sku": "LAPIS-HB", "u": 12}], "alta")
+    assert ep.sugerir("Pote 1 litro com tampa", prods)[1] == "media"  # dois produtos: confira
+    assert ep.sugerir("Mochila infantil", prods) == ([], "baixa")
+    assert ep.sugerir("Qualquer coisa", prods, "tampa-az") == ([{"sku": "TAMPA-AZ", "u": 1}], "alta")
+
+
+def test_disponivel_reserva_baixa_e_envio(conn):
+    d1, d2 = _base(conn)
+    assert ep.aceitar_sugestoes(conn) == 2  # MLB1 e MLB2 (alta); MLB3 "Kit 2 potes (Full)" fica para conferir
+    ep.vincular(conn, "MLB3", [{"sku": "POTE-500", "u": 2}])
+    mle.depois(conn, CFG)
+    assert _anuncio(conn, "MLB1")["calculado"] == 10 and _anuncio(conn, "MLB2")["calculado"] == 5
+    assert _anuncio(conn, "MLB3")["calculado"] == 7  # Full: o que o ML diz
+    assert _MLFalso.puts == []  # envio desligado (modo ensaio)
+
+    # venda de 1 kit (2 potes): reserva 2, os dois anúncios que usam o SKU recalculam
+    _pedido(1, "MLB2", ship={"status": "handling", "logistic_type": "cross_docking",
+                             "shipping_option": {"estimated_handling_limit": {"date": "2030-01-02T00:00:00.000-03:00"}}})
+    assert mle.processar_pedido(conn, CFG, 1) == 1
+    r = mle.depois(conn, CFG, {"tipo": "venda"})
+    assert {m["chave"]: m["depois"] for m in r["mudancas"]} == {"MLB1": 8, "MLB2": 4}
+    o = ep._uma(conn, "SELECT * FROM ep_pedidos WHERE id='1'")
+    assert o["etapa"] == "venda" and o["limite_em"] == "2030-01-02T03:00:00Z"
+    assert ep.saldos(conn)["POTE-500"] == 10  # só reservado
+
+    # ligar o envio manda tudo ao ML
+    core.gravar_config(conn, "ep_sync_ativo", "1")
+    r = mle.depois(conn, CFG)
+    assert sorted(_MLFalso.puts) == [("/items/MLB1", {"available_quantity": 8}), ("/items/MLB2", {"available_quantity": 4})]
+
+    # etiqueta pronta e NF pendente -> aguardando NF; depois pronta para imprimir -> separação (baixa)
+    _MLFalso.dados["/shipments/7001"].update(status="ready_to_ship", substatus="invoice_pending")
+    mle.processar_pedido(conn, CFG, 1)
+    assert ep._uma(conn, "SELECT etapa FROM ep_pedidos WHERE id='1'")["etapa"] == "nf"
+    _MLFalso.dados["/shipments/7001"].update(substatus="ready_to_print")
+    mle.processar_pedido(conn, CFG, 1)
+    o = ep._uma(conn, "SELECT * FROM ep_pedidos WHERE id='1'")
+    assert o["etapa"] == "sep" and json.loads(o["picks"]) == [{"sku": "POTE-500", "a": f"{d1['id']}/A-01", "q": 2}]
+    assert ep.saldos(conn)["POTE-500"] == 8
+    _MLFalso.puts.clear()
+    mle.depois(conn, CFG)
+    assert _MLFalso.puts == []  # baixa sem mudar o disponível (já estava reservado)
+    # enviado; não volta etapa nem baixa de novo
+    _MLFalso.dados["/shipments/7001"].update(status="shipped", substatus=None)
+    mle.processar_pedido(conn, CFG, 1)
+    mle.processar_pedido(conn, CFG, 1)
+    assert ep._uma(conn, "SELECT etapa FROM ep_pedidos WHERE id='1'")["etapa"] == "env"
+    assert ep.saldos(conn)["POTE-500"] == 8
+    tipos = [e["tipo"] for e in ep.eventos_desde(conn, 0, 200)]
+    assert tipos.count("venda") == 1 and "aguardando_nf" in tipos and "nf_emitida" in tipos and "enviado" in tipos
+
+
+def test_venda_antiga_e_cancelamento(conn):
+    _base(conn)
+    ep.aceitar_sugestoes(conn)
+    core.gravar_config(conn, "ep_inicio", "2030-06-01T00:00:00Z")
+    _pedido(2, "MLB1", data="2030-01-01T10:00:00.000-03:00")
+    assert mle.processar_pedido(conn, CFG, 2) == 0  # antes do app começar: ignorada
+    _pedido(3, "MLB1", qtd=3, data="2030-07-01T10:00:00.000-03:00")
+    assert mle.processar_pedido(conn, CFG, 3) == 1
+    assert ep.livres(conn)["POTE-500"] == 7
+    _MLFalso.dados["/orders/3"]["status"] = "cancelled"
+    mle.processar_pedido(conn, CFG, 3)
+    assert ep.livres(conn)["POTE-500"] == 10
+
+
+def test_transferencia_entrada_ajuste_e_produto(conn):
+    d1, d2 = _base(conn)
+    with pytest.raises(ep.ErroEstoque):
+        ep.transferir(conn, "POTE-500", d1["id"], d2["id"], 11)
+    ep.transferir(conn, "POTE-500", d1["id"], d2["id"], 4)
+    prats = {(p["deposito_id"], p["codigo"]): p["saldo"] for p in ep.prateleiras(conn)}
+    assert prats == {(d1["id"], "A-01"): 6, (d2["id"], "A-01"): 4}
+    p = ep.criar_produto(conn, "tampa-az", "Tampa azul", d1["id"], 0)
+    assert p["sku"] == "TAMPA-AZ" and p["codigo"] == "A-02"
+    with pytest.raises(ep.ErroEstoque):
+        ep.criar_produto(conn, "TAMPA-AZ", "x", d1["id"])
+    ep.entrada(conn, "TAMPA-AZ", d2["id"], 12)
+    ep.ajustar(conn, "TAMPA-AZ", d2["id"], 10)
+    assert ep.saldos(conn)["TAMPA-AZ"] == 10
+    tipos = [m["tipo"] for m in ep._linhas(conn, "SELECT tipo FROM ep_movimentos ORDER BY id")]
+    assert tipos == ["Entrada", "Transferência", "Entrada", "Ajuste"]
+
+
+def test_variacoes_enviam_todas(conn):
+    d1, _ = _base(conn)
+    ep.criar_produto(conn, "TAMPA-AZ", "Tampa azul", d1["id"], 9)
+    ep.vincular(conn, "MLB4-41", [{"sku": "TAMPA-AZ", "u": 1}])
+    core.gravar_config(conn, "ep_sync_ativo", "1")
+    mle.depois(conn, CFG)
+    # a variação rosa (sem composição) mantém o que o ML tinha; nenhuma variação fica de fora
+    assert _MLFalso.puts == [("/items/MLB4", {"variations": [{"id": 41, "available_quantity": 9},
+                                                              {"id": 42, "available_quantity": 5}]})]
+
+
+def test_full_envio(conn):
+    d1, _ = _base(conn)
+    ep.vincular(conn, "MLB3", [{"sku": "POTE-500", "u": 2}])
+    with pytest.raises(ep.ErroEstoque):
+        ep.criar_envio_full(conn, "MLB3", 6)  # precisa de 12 potes
+    e = ep.criar_envio_full(conn, "MLB3", 4)
+    assert e["picks"] == [{"sku": "POTE-500", "a": f"{d1['id']}/A-01", "q": 8}]
+    assert ep.saldos(conn)["POTE-500"] == 2
+    ep.mudar_envio_full(conn, e["id"], "transito")
+    ep.mudar_envio_full(conn, e["id"], "recebido")
+    assert ep._uma(conn, "SELECT status FROM ep_envios_full")["status"] == "recebido"
+    # venda Full não reserva nem baixa o depósito
+    _pedido(5, "MLB3", ship={"status": "shipped", "logistic_type": "fulfillment"})
+    mle.processar_pedido(conn, CFG, 5)
+    assert ep._uma(conn, "SELECT etapa, full_ml FROM ep_pedidos WHERE id='5'") == {"etapa": "env", "full_ml": 1}
+    assert ep.saldos(conn)["POTE-500"] == 2
+
+
+def test_perguntas(conn):
+    _base(conn)
+    _MLFalso.dados["/questions/11"] = {"id": 11, "item_id": "MLB1", "text": "Vai no micro-ondas?", "status": "UNANSWERED",
+                                        "date_created": "2030-01-01T10:00:00.000-03:00"}
+    _MLFalso.dados["/questions/12"] = {"id": 12, "item_id": "MLB2", "text": "Tem tampa?", "status": "UNANSWERED",
+                                        "date_created": "2030-01-01T10:00:00.000-03:00"}
+    assert mle.perguntas_abertas(conn, CFG) == 2
+    mle.responder(conn, CFG, "11", "Sim!")
+    assert _MLFalso.posts == [("/answers", {"question_id": 11, "text": "Sim!"})]
+    # respondida direto no site do ML: some das abertas e ganha 'fora'
+    _MLFalso.dados["/questions/12"].update(status="ANSWERED", answer={"text": "Tem", "date_created": "2030-01-01T11:00:00.000-03:00"})
+    mle.perguntas_abertas(conn, CFG)
+    qs = {q["id"]: q for q in ep._linhas(conn, "SELECT * FROM ep_perguntas")}
+    assert qs["11"]["via"] == "app" and qs["12"]["via"] == "fora" and qs["12"]["status"] == "ANSWERED"
+
+
+def test_fila_de_avisos(conn):
+    _base(conn)
+    ep.aceitar_sugestoes(conn)
+    _pedido(6, "MLB1", qtd=2, ship={"status": "handling", "logistic_type": "cross_docking"})
+    _MLFalso.dados["/items/MLB9"] = {"id": "MLB9", "title": "Pote 1 litro", "status": "active", "available_quantity": 0,
+                                     "shipping": {}, "variations": []}
+    for t, r in (("orders_v2", "/orders/6"), ("orders_v2", "/orders/6"), ("items", "/items/MLB9"), ("payments", "/x")):
+        mle.gravar_aviso(conn, {"topic": t, "resource": r, "user_id": SELLER, "application_id": 123})
+    mle.gravar_aviso(conn, {"topic": "items", "resource": "/items/MLB1", "user_id": 555})  # usuário desconhecido
+    r = mle.processar_fila(conn, CFG)
+    assert r["processados"] == 3  # 'payments' nem entra na fila
+    assert ep._uma(conn, "SELECT etapa FROM ep_pedidos WHERE id='6'")["etapa"] == "venda"
+    novo = _anuncio(conn, "MLB9")
+    assert novo["novo"] == 1
+    tipos = [e["tipo"] for e in ep.eventos_desde(conn, 0, 200)]
+    assert tipos.count("venda") == 1 and "anuncio_novo" in tipos
+    assert ep._uma(conn, "SELECT COUNT(*) AS n FROM ml_notificacoes WHERE processado_em IS NULL")["n"] == 0
+
+
+def test_estado_e_metricas(conn):
+    _base(conn)
+    s = ep.estado(conn)
+    assert {"depositos", "produtos", "prateleiras", "anuncios", "pedidos", "metricas", "config"} <= set(s)
+    assert s["config"]["sync_ativo"] is False
+    assert 0 <= s["metricas"]["saude"] <= 100
+
+
+def test_rotas_http(monkeypatch, tmp_path):
+    """As rotas exigem login e ficam presas à conta de quem entrou."""
+    db = str(tmp_path / "rotas.db")
+    monkeypatch.setenv("SQLITE_PATH", db)
+    monkeypatch.setenv("SECRET_KEY", "chave")
+    monkeypatch.setenv("APP_USUARIOS", "paulo:senha-certa,maria:outra")
+    monkeypatch.setenv("FILA_SEGREDO", "segredo-fila")
+    for k in ("ML_APP_ID", "ML_CLIENT_SECRET", "ML_REDIRECT_URI", "DATABASE_URL"):
+        monkeypatch.delenv(k, raising=False)
+    core.conectar(path=db)
+    from fastapi.testclient import TestClient
+    import main
+    cli = TestClient(main.app)
+    assert cli.get("/api/estoque/estado").status_code == 401
+    tok = cli.post("/api/login", json={"usuario": "paulo", "senha": "senha-certa"}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    s = cli.get("/api/estoque/estado", headers=h)
+    assert s.status_code == 200, s.text
+    assert s.json()["ml"]["conectado"] is False
+    d = cli.post("/api/estoque/depositos", json={"nome": "Centro", "endereco": "Rua 1"}, headers=h).json()
+    r = cli.post("/api/estoque/produtos", json={"sku": "POTE-500", "nome": "Pote", "deposito_id": d["id"], "qtd": 5}, headers=h)
+    assert r.status_code == 200 and r.json()["a"] == f"{d['id']}/A-01"
+    assert cli.post("/api/estoque/entrada", json={"sku": "NAO-EXISTE", "deposito_id": d["id"], "qtd": 1}, headers=h).status_code == 400
+    assert cli.post("/api/estoque/anuncios/importar", headers=h).status_code == 409  # ML não conectado
+    ev = cli.get("/api/estoque/novidades", params={"desde": 0}, headers=h).json()
+    assert [e["tipo"] for e in ev["eventos"]] == ["produto"]
+    assert cli.post("/api/estoque/config", json={"corte_ml": "13:00"}, headers=h).status_code == 200
+    assert cli.get("/api/estoque/estado", headers=h).json()["config"]["corte_ml"] == "13:00"
+    assert cli.post("/api/estoque/fila", headers={"X-Fila-Segredo": "errado"}).status_code == 403
+    assert cli.post("/api/estoque/fila", headers={"X-Fila-Segredo": "segredo-fila"}).status_code == 200
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_PG_URL"), reason="sem Postgres de teste (TEST_PG_URL)")
+def test_postgres(monkeypatch):
+    _MLFalso.reset()
+    monkeypatch.setattr(ml_api, "Cliente", _MLFalso)
+    c = core.conectar(url=os.environ["TEST_PG_URL"])
+    c.execute("DROP TABLE IF EXISTS ep_depositos, ep_produtos, ep_prateleiras, ep_anuncios, ep_pedidos, ep_movimentos, "
+              "ep_envios_full, ep_perguntas, ep_eventos, ml_notificacoes")
+    c.commit()
+    ep.garantir(c)
+    core.gravar_config(c, ml_api.TOKENS, json.dumps({"access_token": "x", "user_id": SELLER, "expira": 9e12}))
+    d1, d2 = _base(c)
+    ep.aceitar_sugestoes(c)
+    _pedido(1, "MLB2", ship={"status": "ready_to_ship", "substatus": "ready_to_print", "logistic_type": "cross_docking"})
+    mle.gravar_aviso(c, {"topic": "orders_v2", "resource": "/orders/1", "user_id": SELLER})
+    assert mle.processar_fila(c, CFG)["processados"] == 1
+    assert ep.saldos(c)["POTE-500"] == 8
+    e = ep.criar_envio_full(c, "MLB3", 1) if ep.vincular(c, "MLB3", [{"sku": "POTE-500", "u": 2}]) else None
+    assert e["picks"][0]["q"] == 2
+    assert ep.estado(c)["metricas"]["saude"] >= 0

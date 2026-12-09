@@ -1,0 +1,87 @@
+# Estoque Pixel (só Mercado Livre)
+
+Gerenciador de estoque com visual de jogo idle em pixel art, dentro do mesmo site do painel:
+**https://ml-vendas-teal.vercel.app/estoque** (o menu do painel tem o link "Estoque pixel").
+
+## Como funciona
+
+| Parte | Onde | Arquivo |
+|---|---|---|
+| Telas (as 7 abas do protótipo) | Vercel | `web/public/estoque/index.html` |
+| Recebe os avisos (webhooks) do ML | Vercel | `web/app/api/ml/notificacoes/route.ts` |
+| Regras de estoque | Render | `estoque.py` |
+| Conversa com o ML (anúncios, pedidos, perguntas, envio do disponível) | Render | `ml_estoque.py` |
+| Rotas `/api/estoque/...` | Render | `api/rotas_estoque.py` |
+| Banco | Neon (o mesmo do painel) | tabelas `ep_*` e `ml_notificacoes`, criadas sozinhas |
+
+Regras:
+- O estoque é contado por **SKU base** (produto físico). Cada prateleira guarda um produto; um produto tem no
+  máximo uma prateleira por depósito (A-01, A-02... criadas sozinhas).
+- Cada anúncio (ou variação) tem uma **composição**: SKU × unidades por venda. Kit de 2 potes = 2× POTE-500.
+- **Disponível** do anúncio = menor `floor(livre do SKU ÷ unidades por venda)`, somando todos os depósitos.
+  Livre = saldo nas prateleiras − unidades reservadas por pedidos ainda não separados.
+- Anúncio **Full**: o disponível é o que o próprio ML informa (o app não mexe). O app só tira do depósito o
+  que vai para o Full (aba Envio Full).
+- **Pedido**: venda (reserva) → aguardando NF → em separação (baixa da prateleira, a mais cheia primeiro) →
+  enviado. As etapas andam sozinhas com o status do envio no ML (`invoice_pending` = aguardando NF, etiqueta
+  pronta = separação, `shipped` = enviado); os botões da aba Pedidos servem para quando quiser adiantar.
+- Vendas criadas **antes** de importar os anúncios pela primeira vez são ignoradas. Na importação, os pedidos
+  dos últimos 10 dias ainda não enviados entram como reserva.
+- Pedido cancelado antes da separação libera a reserva. Depois da separação, o app avisa para lançar a
+  entrada se o produto voltar.
+- O armazém 2D só se mexe com eventos reais (avisos do ML ou movimentos feitos no app).
+
+### Envio do disponível ao ML (começa desligado)
+Enquanto estiver em **modo ensaio**, o app calcula e mostra o que enviaria ("ensaio: enviaria X" na aba
+Anúncios), mas não muda nada no Mercado Livre. Em **Configurações → Envio do disponível**, clique em
+"Ligar envio": o app mostra a lista do que vai mandar e só liga no segundo clique. Anúncio com 0 fica pausado
+por falta de estoque no ML até voltar a ter saldo. Só entram anúncios do depósito próprio **com composição**.
+
+Para anúncios com variações, o app manda todas as variações do anúncio juntas (as que não têm composição
+mantêm o número que já estava no ML), porque o ML apaga variações que ficam de fora.
+
+### Avisos do Mercado Livre
+1. O ML manda o aviso para `https://ml-vendas-teal.vercel.app/api/ml/notificacoes` (Vercel, responde na hora).
+2. A Vercel grava o aviso na tabela `ml_notificacoes` e acorda o servidor no Render.
+3. O servidor consulta o pedido/pergunta/anúncio no ML, atualiza o estoque e, se o envio estiver ligado,
+   manda o disponível novo de **todos os anúncios que usam o mesmo SKU**.
+
+Redes de segurança: a tela do Estoque Pixel processa a fila a cada 15 segundos enquanto está aberta; o botão
+"Buscar novidades no ML" confere pedidos e perguntas dos últimos 2 dias direto na API; e o GitHub Actions
+(`estoque-fila.yml`) pede o processamento a cada 10 minutos das 7h às 23h.
+
+## Configurar (uma vez)
+
+### 1. Aplicação no DevCenter do Mercado Livre
+Você já tem uma aplicação (a do painel, `ML_APP_ID`). Em https://developers.mercadolivre.com.br/devcenter
+abra a aplicação e edite:
+- **Permissões (scopes)**: marque leitura **e escrita** (`read`, `write`) e acesso offline (`offline_access`).
+  Escrita é necessária para mudar o estoque dos anúncios e responder perguntas.
+- **URL de retorno de notificações**: `https://ml-vendas-teal.vercel.app/api/ml/notificacoes`
+- **Tópicos**: Orders (`orders_v2`), Questions, Items e Shipments.
+- A URL de redirecionamento continua `https://ml-vendas-teal.vercel.app/integracoes`.
+
+Depois de mudar as permissões, **reconecte** o ML na tela Integrações do painel, para o token novo valer com
+permissão de escrita.
+
+### 2. Um segredo para a fila
+Invente uma frase longa e aleatória (um gerador de senhas serve, com 40 caracteres ou mais). Ela vai em três lugares com o **mesmo valor**:
+- **Render** → serviço `duo-painel-api` → Environment → `FILA_SEGREDO`
+- **Vercel** → projeto → Settings → Environment Variables → `FILA_SEGREDO`
+- **GitHub** → Settings → Secrets and variables → Actions → New repository secret → `FILA_SEGREDO`
+
+### 3. Variáveis na Vercel (Settings → Environment Variables, todas sem `NEXT_PUBLIC`)
+- `DATABASE_URL`: a mesma do Render (banco Neon)
+- `ML_APP_ID`: o id da aplicação no DevCenter
+- `FILA_SEGREDO`: o do passo 2
+Depois, **Redeploy** na Vercel para valer.
+
+### 4. Primeiro uso
+1. Abra `/estoque` → **Configurações**: crie os depósitos (nome + endereço) e o horário de coleta.
+2. **Estoque**: cadastre os produtos (SKU base) com a quantidade de cada depósito.
+3. **Anúncios → Importar anúncios do ML**. Aceite as sugestões (as de confiança alta vêm do SKU do anúncio no
+   ML ou do título) ou ajuste a composição. Para kits, ponha cada produto e quantas unidades vão por venda.
+4. Confira o disponível ("ensaio: enviaria X"). Quando estiver certo, **Configurações → Ligar envio**.
+
+## Testes
+`python -m pytest api/tests/test_estoque.py` (o ML é simulado). No GitHub Actions também roda com Postgres.

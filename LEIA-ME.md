@@ -16,6 +16,11 @@ com custos, publicidade e imposto. Pronto para atender várias empresas (cada um
 
 Endereços: site em https://ml-vendas-teal.vercel.app e servidor em https://duo-painel-api.onrender.com.
 
+## Estoque Pixel
+
+Gerenciador de estoque por SKU com armazém em pixel art, em `/estoque` no mesmo site. Guia completo,
+regras e configuração (DevCenter, avisos do ML, variáveis): **[ESTOQUE-PIXEL.md](ESTOQUE-PIXEL.md)**.
+
 ## Segredos (nunca no GitHub)
 
 - **Render** (servidor): `DATABASE_URL`, `SECRET_KEY` (gerada pelo Render), `APP_USUARIOS`
@@ -23,7 +28,9 @@ Endereços: site em https://ml-vendas-teal.vercel.app e servidor em https://duo-
   `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI` (= endereço do site + `/integracoes`).
 - **GitHub → Settings → Secrets and variables → Actions** (busca diária): `DATABASE_URL`, `ML_APP_ID`,
   `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`.
-- **Vercel** (site): só `NEXT_PUBLIC_API_URL`, que não é segredo.
+- **Vercel** (site): `NEXT_PUBLIC_API_URL` (não é segredo) e, para os avisos do Estoque Pixel,
+  `DATABASE_URL`, `ML_APP_ID` e `FILA_SEGREDO` (veja ESTOQUE-PIXEL.md).
+- **Render** e **GitHub Actions**: também `FILA_SEGREDO`, com o mesmo valor da Vercel.
 
 No **DevCenter do Mercado Livre**, a aplicação precisa ter `https://ml-vendas-teal.vercel.app/integracoes`
 entre as URLs de redirecionamento.
