@@ -11,6 +11,7 @@ import json
 import os
 
 import numpy as np
+import craques
 from PIL import Image
 from scipy import ndimage
 
@@ -84,6 +85,19 @@ def reduzir(p, escala):
     return img
 
 
+def prata(img):
+    """Troca a madeira da estante por metal prateado (mantém o brilho, tira o laranja)."""
+    img = img.copy()
+    r, g, b = (img[..., k].astype(float) for k in range(3))
+    mx, mn = np.maximum(np.maximum(r, g), b), np.minimum(np.minimum(r, g), b)
+    quente = (mx - mn > 28) & (r >= g) & (g >= b) & (g > r * 0.5) & (img[..., 3] > 0)
+    lum = 0.3 * r + 0.59 * g + 0.11 * b
+    lum = np.clip((lum - 60) * 0.7 + 98, 0, 235)  # aço claro, sem estourar
+    for k, f in enumerate((0.93, 0.98, 1.08)):
+        img[..., k] = np.where(quente, np.clip(lum * f, 0, 255), img[..., k]).astype(np.uint8)
+    return img
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     sprites = {}
@@ -105,13 +119,17 @@ def main():
     faixa = lambda a, b: sorted([p for p in ps if a <= p["y"] + p["h"] / 2 < b], key=lambda p: p["x"])  # noqa: E731
     topo, caixas, etiquetas = faixa(0, 700), faixa(700, 1000), faixa(1000, 1200)
     esc = topo[0]["w"] / 18  # estante = 18 px de largura
-    sprites["estante"] = reduzir(topo[0], esc)
-    sprites["estante-alerta"] = reduzir(topo[1], esc)
+    sprites["estante"] = prata(reduzir(topo[0], esc))
+    sprites["estante-alerta"] = prata(reduzir(topo[1], esc))
     sprites["placa"] = reduzir(topo[2], esc)
     for i, p in enumerate(caixas):
         sprites[f"caixa-{i}"] = reduzir(p, p["w"] / 4)  # caixa = 4 px de largura (3 por prateleira)
     for i, p in enumerate(etiquetas):
         sprites[f"etiqueta-{i}"] = reduzir(p, p["w"] / 12)
+    # equipe: os sete craques, desenhados em código (craques.py), no lugar dos bonecos antigos
+    for k in [k for k in sprites if k[0] == "b" and k[1].isdigit()]:
+        del sprites[k]
+    sprites.update(craques.gerar())
     # piso e parede: quadrantes de 4x4; piso = 3x3 ladrilhos de 16 px, parede = 32x32
     q = linhas(pecas("piso-parede"), tol=80)
     for i, p in enumerate(q[0][:3]):

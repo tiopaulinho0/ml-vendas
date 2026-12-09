@@ -540,8 +540,10 @@ main {
 .avlin button {
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 72px;
+  width: 64px;
+  height: 84px;
+  align-content: center;
+  gap: 4px;
   min-height: 0;
   padding: 0;
   background: #2c2945;
@@ -552,6 +554,11 @@ main {
   background: #4a4470;
   outline: 3px solid #ffe600;
   outline-offset: -1px;
+}
+.avlin em {
+  font: 600 10px/1 "Work Sans", system-ui, sans-serif;
+  font-style: normal;
+  color: #f1efe8;
 }
 .avlin i {
   display: block;

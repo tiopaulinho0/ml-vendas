@@ -291,7 +291,7 @@ def montar(app, usuario, banco, cfg_ml):
             core.gravar_config(conn, "ep_corte_ml", d.corte_ml)
         if d.avatares is not None:
             papeis = {"nf", "sep", "exp", "rec", "full"}
-            if any(k not in papeis or not 1 <= v <= 6 for k, v in d.avatares.items()):
+            if any(k not in papeis or not 1 <= v <= 7 for k, v in d.avatares.items()):
                 raise HTTPException(400, "Avatar inválido")
             core.gravar_config(conn, "ep_avatares", json.dumps(d.avatares))
         if d.sync_ativo is not None:

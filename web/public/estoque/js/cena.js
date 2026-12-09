@@ -38,7 +38,9 @@ const BLOCO_H = 10 * G;
 const blocoW = (n) => Math.max(n, 1) * RW + 2 * G;
 const SX = 11 * G, // canto do estoque: à direita do balcão da NF
   SY = 6 * G; // abaixo da parede do fundo
-const AVATAR_PADRAO = { nf: 1, sep: 2, exp: 4, rec: 3, full: 5 };
+// a equipe: os craques (mesma ordem dos sprites b1..b7)
+const CRAQUES = ["Romário", "Bebeto", "Ronaldo", "Ronaldinho", "Pelé", "Marta", "Taffarel"];
+const AVATAR_PADRAO = { nf: 6, sep: 4, exp: 1, rec: 2, full: 7 };
 const PAPEL = { nf: "NF", sep: "Separação", exp: "Expedição", rec: "Recebimento", full: "Full ML" };
 
 /* ---------- sprites ---------- */
@@ -257,11 +259,9 @@ function montarFixa() {
     d = img.data;
   const lamps = [];
   for (let y = SY + 3 * G; y < m.wallB; y += 9 * G) lamps.push([m.fullX + 8 * G, y]);
-  // o piso do depósito é o mesmo concreto do Full, com as mesmas poças de luz
-  for (let y = 6 * G; y < m.wallB; y += 12 * G) for (let x = 8 * G; x < m.wallR; x += 14 * G) lamps.push([x, y]);
   for (let y = 0; y < m.H; y++)
-    for (let x = 0; x < m.W; x++) {
-      const fora = x >= m.wallR && x < m.fullX,
+    for (let x = m.wallR; x < m.W; x++) {
+      const fora = x < m.fullX,
         base = fora ? PAL.floorOut : PAL.floorFull;
       let v = (hash(x, y) - 0.5) * 7,
         nivel = 0;
@@ -283,13 +283,53 @@ function montarFixa() {
       d[i + 3] = 255;
     }
   fg.putImageData(img, 0, 0);
-  // faixa amarela do corredor de passagem e marcações dos corredores
+  // campo de futebol: gramado listrado com as marcações do campo
+  const gx = G,
+    gy = 5 * G,
+    gw = m.wallR - G,
+    gh = m.wallB - 5 * G;
+  for (let x = gx; x < m.wallR; x += 24) p(x, gy, Math.min(24, m.wallR - x), gh, ((x - gx) / 24) % 2 ? "#3f9a47" : "#47a850");
+  for (let y = gy; y < m.wallB; y++)
+    for (let x = gx; x < m.wallR; x++) if (hash(x, y) > 0.965) p(x, y, 1, 1, hash(y, x) > 0.5 ? "#368a3e" : "#58bb5f");
+  const L = "rgba(255,255,255,.55)",
+    ix = gx + 6,
+    iy = gy + 6,
+    iw = gw - 12,
+    ih = gh - 12;
+  p(ix, iy, iw, 1, L);
+  p(ix, iy + ih - 1, iw, 1, L);
+  p(ix, iy, 1, ih, L);
+  p(ix + iw - 1, iy, 1, ih, L);
+  const mx = gx + Math.round(gw / 2);
+  p(mx, iy, 1, ih, L);
+  const cy0 = iy + Math.round(ih / 2),
+    rc = Math.min(5 * G, Math.floor(ih / 4));
+  for (let a = 0; a < 360; a += 2) p(mx + Math.round(Math.cos((a * Math.PI) / 180) * rc), cy0 + Math.round(Math.sin((a * Math.PI) / 180) * rc), 1, 1, L);
+  p(mx - 1, cy0 - 1, 3, 3, L);
+  // grandes áreas e pequenas áreas nas duas pontas (a da esquerda fica em volta da porta do ML)
+  const ga = Math.min(9 * G, Math.floor(iw / 6)),
+    gh2 = Math.min(Math.round(ih * 0.62), ih - 4),
+    pa = Math.round(ga * 0.45),
+    ph = Math.round(gh2 * 0.5);
+  for (const [bx, dir] of [[ix, 1], [ix + iw - 1, -1]]) {
+    const x0 = dir > 0 ? bx : bx - ga + 1,
+      x1 = dir > 0 ? bx : bx - pa + 1,
+      yA = cy0 - Math.round(gh2 / 2),
+      yB = cy0 - Math.round(ph / 2);
+    p(x0, yA, ga, 1, L);
+    p(x0, yA + gh2, ga, 1, L);
+    p(dir > 0 ? bx + ga - 1 : bx - ga + 1, yA, 1, gh2 + 1, L);
+    p(x1, yB, pa, 1, L);
+    p(x1, yB + ph, pa, 1, L);
+    p(dir > 0 ? bx + pa - 1 : bx - pa + 1, yB, 1, ph + 1, L);
+  }
+  // faixa do corredor de passagem e marcações dos corredores
   for (let y = SY + G; y < m.wallB - G; y += 8) p(SX - G - 2, y, 2, 4, PAL.amber);
-  for (const b of m.blocks) for (let x = b.x + G; x < b.x + G + b.l.length * RW; x += 8) p(x, b.y + BLOCO_H - 4, 4, 1, "#8a84b0");
+  for (const b of m.blocks) for (let x = b.x + G; x < b.x + G + b.l.length * RW; x += 8) p(x, b.y + BLOCO_H - 4, 4, 1, "rgba(255,255,255,.6)");
   // área de expansão: tracejada
   if (m.novo) {
     const n = m.novo,
-      c = "#8a84b0";
+      c = "rgba(255,255,255,.7)";
     for (let x = n.x + G; x < n.x + n.w - G; x += 6) {
       p(x, n.y + 2 * G, 3, 1, c);
       p(x, n.y + 2 * G + RH, 3, 1, c);
@@ -303,27 +343,36 @@ function montarFixa() {
     p(cx - 4, cy, 9, 1, c);
     p(cx, cy - 4, 1, 9, c);
   }
-  // parede do fundo: a mesma do Full (roxo escuro com frisos), sem a faixa amarela
-  p(0, 0, m.wallR + G, 5 * G, PAL.wall);
-  p(0, 0, m.wallR + G, 3, PAL.wallL);
-  for (let x = 0; x < m.wallR + G; x += 4) p(x + 1, 15, 1, 5 * G - 19, PAL.wallL);
-  p(0, 5 * G - 1, m.wallR + G, 1, "#141221");
-  p(0, 5 * G, m.wallR, 3, "rgba(0,0,0,.3)");
-  // janelas
-  for (let x = 5 * G; x < m.wallR - 6 * G; x += 12 * G) {
-    p(x, 10, 26, 20, PAL.ink);
-    p(x + 1, 11, 24, 18, "#a8e0f8");
-    p(x + 12, 11, 2, 18, PAL.ink);
-    p(x + 1, 19, 24, 2, PAL.ink);
-    for (let k = 0; k < 4; k++) p(x + 3 + k, 13 + k, 1, 1, "#e0f8ff");
+  // arquibancada no fundo: degraus de concreto com a torcida, e placas de publicidade
+  p(0, 0, m.wallR + G, 5 * G, "#4a4a5c");
+  for (let y = 0; y < 5 * G - 10; y += 8) {
+    p(0, y, m.wallR + G, 7, y % 16 ? "#5d5d72" : "#52526a");
+    p(0, y + 7, m.wallR + G, 1, "#2f2f40");
   }
-  // laterais e frente: mesma parede do Full
-  p(0, 5 * G, G, m.H - 5 * G, PAL.wall);
-  p(G - 1, 5 * G, 1, m.H - 5 * G, "#141221");
-  p(m.wallR, 5 * G, G, m.H - 5 * G, PAL.wall);
-  p(m.wallR, 5 * G, 1, m.H - 5 * G, "#141221");
-  p(0, m.wallB, m.wallR + G, G, PAL.wall);
-  p(0, m.wallB, m.wallR + G, 1, "#141221");
+  const torcida = ["#ffd800", "#009646", "#1e50c8", "#f4f4f0", "#ffd800", "#009646"];
+  for (let y = 2; y < 5 * G - 12; y += 8)
+    for (let x = 2; x < m.wallR + G - 2; x += 5) {
+      const h = hash(x, y);
+      if (h > 0.18) {
+        p(x, y + 1, 3, 3, torcida[Math.floor(h * 17) % torcida.length]);
+        p(x, y, 3, 1, h > 0.6 ? "#3a2a22" : "#c88850");
+      }
+    }
+  p(0, 5 * G - 10, m.wallR + G, 10, "#1e50c8");
+  p(0, 5 * G - 10, m.wallR + G, 1, "#141221");
+  for (let x = 6; x < m.wallR + G - 40; x += 70) {
+    p(x, 5 * G - 8, 28, 6, "#f4f4f0");
+    p(x + 2, 5 * G - 7, 24, 1, "#ffd800");
+  }
+  p(0, 5 * G - 1, m.wallR + G, 1, "#141221");
+  // laterais e frente: grade baixa em volta do campo
+  const grade = (x, y, w, h) => {
+    p(x, y, w, h, "#2f2f40");
+    p(x + (w > h ? 0 : 1), y + (w > h ? 1 : 0), w > h ? w : 1, h > w ? h : 1, "#a8aab8");
+  };
+  grade(0, 5 * G, G, m.H - 5 * G);
+  grade(m.wallR, 5 * G, G, m.H - 5 * G);
+  grade(0, m.wallB, m.wallR + G, G);
   // porta do ML (parede esquerda) e doca (parede direita)
   p(0, m.doorML.y, G, m.doorML.h, "#141221");
   p(m.wallR, m.doca.y - 2, G, m.doca.h + 4, PAL.ink);
@@ -1268,8 +1317,8 @@ function renderAvatares() {
   el.innerHTML = Object.keys(PAPEL)
     .map(
       (p) =>
-        `<div class="avlin"><span>${PAPEL[p]}</span><div role="radiogroup" aria-label="Avatar de ${PAPEL[p]}">${[1, 2, 3, 4, 5, 6]
-          .map((n) => `<button type="button" role="radio" aria-checked="${avatarDe(p) === n}" aria-label="Avatar ${n}" data-p="${p}" data-n="${n}"><i style="${avatarCss(n)}"></i></button>`)
+        `<div class="avlin"><span>${PAPEL[p]}</span><div role="radiogroup" aria-label="Avatar de ${PAPEL[p]}">${[1, 2, 3, 4, 5, 6, 7]
+          .map((n) => `<button type="button" role="radio" aria-checked="${avatarDe(p) === n}" aria-label="${CRAQUES[n - 1]}" title="${CRAQUES[n - 1]}" data-p="${p}" data-n="${n}"><i style="${avatarCss(n)}"></i><em>${CRAQUES[n - 1]}</em></button>`)
           .join("")}</div></div>`,
     )
     .join("");
