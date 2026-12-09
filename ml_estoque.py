@@ -106,12 +106,24 @@ def importar_anuncios(conn, cfg):
     for st in ("active", "paused"):
         ids += _ids_do_vendedor(cli, seller, st)
     ids = list(dict.fromkeys(ids))
-    novos = 0
+    novos, em_lote = 0, True
     for i in range(0, len(ids), 20):
-        r = cli.get("/items", {"ids": ",".join(ids[i:i + 20]), "include_attributes": "all"})
-        for x in r if isinstance(r, list) else []:
-            if x.get("code") == 200 and (x.get("body") or {}).get("id"):
-                novos += _gravar_item(conn, x["body"])
+        lote = ids[i:i + 20]
+        itens = None
+        if em_lote:
+            try:
+                r = cli.get("/items", {"ids": ",".join(lote), "include_attributes": "all"})
+                itens = [x["body"] for x in (r if isinstance(r, list) else [])
+                         if x.get("code") == 200 and (x.get("body") or {}).get("id")]
+            except ErroML as e:
+                # o ML desativou a consulta em lote (/items?ids=) para algumas aplicações: busca um por um
+                if not str(e).startswith(("Erro 403", "Erro 400")):
+                    raise
+                em_lote = False
+        if itens is None:
+            itens = [x for x in (_get_ou_none(cli, f"/items/{i_}", {"include_attributes": "all"}) for i_ in lote) if x]
+        for item in itens:
+            novos += _gravar_item(conn, item)
     if not ep.config(conn, "ep_inicio"):
         core.gravar_config(conn, "ep_inicio", ep.agora())
     if novos:

@@ -208,6 +208,17 @@ def test_transferencia_entrada_ajuste_e_produto(conn):
     assert tipos == ["Entrada", "Transferência", "Entrada", "Ajuste"]
 
 
+def test_importa_um_por_um_quando_lote_bloqueado(conn, monkeypatch):
+    def bloqueado(self, caminho, params=None, headers=None):
+        if caminho == "/items":
+            raise ml_api.ErroML('Erro 403 em /items: {"error":"ResourceDeprecated"}')
+        return _MLFalso.get_original(self, caminho, params, headers)
+    monkeypatch.setattr(_MLFalso, "get_original", _MLFalso.get, raising=False)
+    monkeypatch.setattr(_MLFalso, "get", bloqueado)
+    r = mle.importar_anuncios(conn, CFG)
+    assert r["novos"] == 5 and {a["chave"] for a in ep.anuncios(conn)} >= {"MLB1", "MLB4-41"}
+
+
 def test_variacoes_enviam_todas(conn):
     d1, _ = _base(conn)
     ep.criar_produto(conn, "TAMPA-AZ", "Tampa azul", d1["id"], 9)
