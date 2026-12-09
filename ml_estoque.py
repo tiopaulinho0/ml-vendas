@@ -231,6 +231,8 @@ def importar_anuncios(conn, cfg):
 
 # --------------------------------------------------------------------------- pedidos
 ENVIADO = ("shipped", "delivered", "not_delivered")
+# pronto para envio, mas já saiu das mãos do vendedor (entregue na agência ou coletado)
+JA_DESPACHADO = ("in_hub", "dropped_off", "picked_up", "in_transit", "authorized_by_carrier")
 
 
 def etapa_do_pedido(order, ship):
@@ -242,7 +244,7 @@ def etapa_do_pedido(order, ship):
     full = ship.get("logistic_type") == "fulfillment"
     if st == "cancelled":
         return "cancelada"
-    if st in ENVIADO:
+    if st in ENVIADO or (st == "ready_to_ship" and sub in JA_DESPACHADO):
         return "env"
     if full:
         return "venda"
@@ -263,6 +265,19 @@ def _data_limite(ship):
 
 
 def _limite(conn, cli, ship, sid):
+    """Prazo de despacho do envio. Primeiro o SLA do ML (/shipments/{id}/sla, expected_date: é o "despachar até"
+    do Seller Center, já com o horário de corte); se não vier, o estimated_handling_limit."""
+    if ship and sid:
+        sla = _get_ou_none(cli, f"/shipments/{sid}/sla") or {}
+        if sla.get("expected_date"):
+            try:
+                return ep.iso(sla["expected_date"])
+            except ValueError:
+                pass
+    return _limite_handling(conn, cli, ship, sid)
+
+
+def _limite_handling(conn, cli, ship, sid):
     """Prazo de despacho que o ML dá ao vendedor (estimated_handling_limit). No formato novo do /shipments ele só
     vem em /shipments/{id}/lead_time. O ML considera só a data: se vier meia-noite, o prazo é o horário de coleta
     das Configurações nesse dia (ou 23:59 sem horário configurado)."""

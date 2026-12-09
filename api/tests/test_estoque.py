@@ -381,6 +381,19 @@ def test_prazo_de_envio_vem_do_lead_time(conn):
     assert ep._uma(conn, "SELECT limite_em FROM ep_pedidos WHERE id='8'")["limite_em"] == "2030-01-04T18:30:00Z"
 
 
+def test_prazo_vem_do_sla_e_in_hub_e_enviado(conn):
+    _base(conn)
+    _pedido(21, "MLB1", ship={"status": "pending", "substatus": "buffered", "logistic": {"type": "xd_drop_off"}})
+    _MLFalso.dados["/shipments/7021/sla"] = {"status": "on_time", "expected_date": "2030-01-11T23:59:59-03:00"}
+    mle.processar_pedido(conn, CFG, 21)
+    assert ep._uma(conn, "SELECT etapa, limite_em FROM ep_pedidos WHERE id='21'") == {
+        "etapa": "venda", "limite_em": "2030-01-12T02:59:59Z"}
+    # entregue na agência (in_hub): para o vendedor já foi despachado
+    _MLFalso.dados["/shipments/7021"].update({"status": "ready_to_ship", "substatus": "in_hub"})
+    mle.processar_pedido(conn, CFG, 21)
+    assert ep._uma(conn, "SELECT etapa FROM ep_pedidos WHERE id='21'")["etapa"] == "env"
+
+
 def test_perguntas(conn):
     _base(conn)
     _MLFalso.dados["/questions/11"] = {"id": 11, "item_id": "MLB1", "text": "Vai no micro-ondas?", "status": "UNANSWERED",
