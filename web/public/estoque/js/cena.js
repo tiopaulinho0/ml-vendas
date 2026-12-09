@@ -80,7 +80,7 @@ function corredores(dep) {
 }
 const cruza = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const layoutDe = (dep) => (E.on && E.dep === dep ? E.draft : DEP(dep)?.lay) || {};
-function geo(dep) {
+function geo(dep, minH = 0) {
   const lay = layoutDe(dep),
     lc = lay.corr || {},
     le = lay.est || {};
@@ -113,7 +113,7 @@ function geo(dep) {
     exp: estR("exp") || { x: R + G, y: SY + 5 * G, w: 6 * G, h: 5 * G },
   };
   const wallR = Math.max(R + 9 * G, ...Object.values(st).map((s) => s.x + s.w + 3 * G));
-  const wallB = Math.max(B + G, 26 * G, ...Object.values(st).map((s) => s.y + s.h + 2 * G));
+  const wallB = Math.max(B + G, 26 * G, minH ? Math.floor((minH - G) / G) * G : 0, ...Object.values(st).map((s) => s.y + s.h + 2 * G));
   const roadX = wallR + G,
     fullX = roadX + 6 * G,
     W = fullX + 16 * G,
@@ -908,6 +908,8 @@ function minimapa() {
 function sincronizar() {
   const dep = S.viewDep;
   M = geo(dep);
+  // no desktop o campo cresce para baixo até encher a altura da cena (a largura define a escala)
+  if (innerWidth > 960 && cv.width > 1 && cv.height > 1) M = geo(dep, Math.round((M.W * cv.height) / cv.width));
   const k = [M.W, M.H, M.blocks.map((b) => [b.k, b.x, b.y, b.l.length].join()).join("|"), M.novo && [M.novo.x, M.novo.y], JSON.stringify(M.st), pronto()].join(";");
   if (k !== chaveFixa) {
     const novoDep = !chaveFixa || dep !== sincronizar.dep;

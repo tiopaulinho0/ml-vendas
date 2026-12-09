@@ -1385,4 +1385,8 @@ main:has(#v-armazem.on) {
   main:has(#v-armazem.on) {
     max-width: 1680px;
   }
+  .arm3 .fig {
+    aspect-ratio: auto;
+    height: var(--figmax, 420px);
+  }
 }
