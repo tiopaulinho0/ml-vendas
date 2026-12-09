@@ -60,6 +60,10 @@ class Vinculo(BaseModel):
     origem: Optional[str] = None
 
 
+class Chave(BaseModel):
+    chave: str
+
+
 class Etapa(BaseModel):
     id: str
     etapa: str
@@ -158,6 +162,11 @@ def montar(app, usuario, banco, cfg_ml):
     def vincular(d: Vinculo, conn=Depends(con)):
         comp = _erro(lambda: ep.vincular(conn, d.chave, [c.model_dump() for c in d.comp], d.origem))
         return {"comp": comp, "sync": _depois(conn)}
+
+    @r.post("/anuncios/descartar")
+    def descartar(d: Chave, conn=Depends(con)):
+        _erro(lambda: ep.descartar(conn, d.chave))
+        return {"ok": True}
 
     @r.post("/anuncios/aceitar-sugestoes")
     def aceitar(conn=Depends(con)):

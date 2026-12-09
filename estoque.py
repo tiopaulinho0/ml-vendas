@@ -519,6 +519,17 @@ def vincular(conn, chave, comp, origem=None):
     return comp
 
 
+def descartar(conn, chave):
+    """Tira do app um anúncio ainda sem composição. Ele volta na próxima importação (ou se o ML avisar mudança nele)."""
+    a = _uma(conn, "SELECT chave, composicao FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave))
+    if not a:
+        raise ErroEstoque("Anúncio não encontrado")
+    if _j(a["composicao"], []):
+        raise ErroEstoque("Esse anúncio já tem composição; edite em vez de descartar")
+    conn.execute("DELETE FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave))
+    conn.commit()
+
+
 def aceitar_sugestoes(conn, so_alta=True):
     n = 0
     for a in anuncios(conn):

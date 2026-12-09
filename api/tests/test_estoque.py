@@ -219,6 +219,17 @@ def test_importa_um_por_um_quando_lote_bloqueado(conn, monkeypatch):
     assert r["novos"] == 5 and {a["chave"] for a in ep.anuncios(conn)} >= {"MLB1", "MLB4-41"}
 
 
+def test_descartar_volta_na_importacao(conn):
+    _base(conn)
+    ep.descartar(conn, "MLB4-41")
+    assert "MLB4-41" not in {a["chave"] for a in ep.anuncios(conn)}
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}])
+    with pytest.raises(ep.ErroEstoque):
+        ep.descartar(conn, "MLB1")  # com composição não descarta
+    mle.importar_anuncios(conn, CFG)
+    assert "MLB4-41" in {a["chave"] for a in ep.anuncios(conn)}
+
+
 def test_variacoes_enviam_todas(conn):
     d1, _ = _base(conn)
     ep.criar_produto(conn, "TAMPA-AZ", "Tampa azul", d1["id"], 9)
