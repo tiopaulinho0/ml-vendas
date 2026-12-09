@@ -21,3 +21,5 @@ services:
         sync: false
       - key: FRONTEND_ORIGINS
         sync: false
+      - key: FILA_SEGREDO        # Estoque Pixel: o mesmo valor na Vercel e nos Secrets do GitHub
+        sync: false

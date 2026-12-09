@@ -80,3 +80,10 @@ export const IconeCancelada = (p: P) => (
     <path d="M5.6 5.6l12.8 12.8" />
   </Svg>
 );
+export const IconeCaixas = (p: P) => (
+  <Svg {...p}>
+    <rect x="3" y="12" width="8" height="8" rx="1" />
+    <rect x="13" y="12" width="8" height="8" rx="1" />
+    <rect x="8" y="4" width="8" height="8" rx="1" />
+  </Svg>
+);

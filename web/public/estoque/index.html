@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estoque pixel</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: ferramenta de trabalho com alma de jogo idle; telas de operação diretas, o jogo só no Armazém
+   IDEA: um armazém de brinquedo em pixel art que só se mexe quando chega um evento (webhook) de verdade
+   PICTURE: o armazém 2D: portas do ML e do TikTok, mesa de NF, prateleiras por endereço, rua, van e galpão Full
+   COLOUR and TYPE: noite de galpão #1c1a2e, amarelo ML, rosa e ciano TikTok; Pixelify Sans nos títulos, Work Sans no texto
+   LAYOUT: barra com relógio e abas; cada aba em blocos de borda dura e sombra de pixel; empilha abaixo de 600px */
+:root{color-scheme:light dark;--bg:light-dark(#f3f2ee,#13121a);--card:light-dark(#ffffff,#1e1c29);--ink:light-dark(#191726,#f1efe8);--mute:light-dark(#5d5a6b,#aaa6b8);--line:light-dark(#191726,#3d3a52);--soft:light-dark(#e7e5df,#2a2838);--sh:light-dark(#191726,#000);--night:#1c1a2e;--ml:#ffe600;--mlink:#2d3277;--tt:#111111;--ttp:#fe2c55;--ttc:#25f4ee;--bad:light-dark(#c62f2f,#ff7b7b);--warn:light-dark(#9a6200,#ffc061);--ok:light-dark(#22743a,#7fd894)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Work Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.px{font-family:"Pixelify Sans","Work Sans",sans-serif;font-weight:600;line-height:1.1;margin:0}
+h2{font-size:clamp(26px,3.2vw,34px);text-wrap:balance}h3{font-size:20px;margin-bottom:10px}
+button,select,input,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 14px;border:2px solid var(--line);background:var(--ink);color:var(--bg);cursor:pointer;box-shadow:3px 3px 0 var(--sh);font-weight:600}
+button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--sh)}
+button.ghost{background:var(--card);color:var(--ink)}button.sm{min-height:36px;font-size:14px;padding:0 10px;box-shadow:2px 2px 0 var(--sh)}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--ttc);outline-offset:2px}
+select,input,textarea{min-height:44px;padding:8px 10px;border:2px solid var(--line);background:var(--card);width:100%}
+textarea{min-height:72px;resize:vertical}
+label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
+.top{position:sticky;top:0;z-index:20;background:var(--night);color:#f1efe8;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:10px max(3vw,14px)}
+.brand{display:flex;align-items:center;gap:10px;font-size:22px}
+.logo{width:28px;height:28px;background:linear-gradient(90deg,var(--ml) 50%,var(--ttp) 50%);box-shadow:inset -4px -4px 0 rgba(0,0,0,.3),3px 3px 0 #000}
+.clock{font-family:"Pixelify Sans";font-size:20px;padding:4px 10px;background:#000;color:#9dff9d;letter-spacing:1px}
+.hs{display:flex;gap:16px;font-size:14px;color:#c9c5d8}.hs b{font-family:"Pixelify Sans";font-size:20px;color:#fff;margin-left:4px}
+.top .end{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.top button{background:#2c2945;color:#fff;border-color:#000;box-shadow:3px 3px 0 #000}
+.sw{display:flex;align-items:center;gap:8px;color:#fff;font-size:14px;margin:0;cursor:pointer;min-height:44px}.sw input{width:20px;min-height:20px;accent-color:var(--ttp)}
+.tabs{display:flex;gap:4px;padding:0 max(3vw,14px);background:var(--night);border-bottom:4px solid #000;overflow-x:auto;position:sticky;top:var(--toph,64px);z-index:19}
+.tabs a{flex:none;color:#c9c5d8;text-decoration:none;padding:10px 14px;font-family:"Pixelify Sans";font-size:18px;display:flex;gap:6px;align-items:center;min-height:44px}
+.tabs a[aria-current=page]{background:var(--bg);color:var(--ink)}
+.badge{background:var(--ttp);color:#fff;font-size:12px;font-family:"Work Sans";font-weight:600;padding:0 6px;min-width:20px;text-align:center}
+main{padding:20px max(3vw,14px) 60px;max-width:1320px;margin:0 auto}
+.view{display:none}.view.on{display:block}
+.head{display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between;margin-bottom:16px}
+.head p{margin:6px 0 0;color:var(--mute);max-width:70ch}
+.box{background:var(--card);border:2px solid var(--line);box-shadow:4px 4px 0 var(--sh);padding:16px}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.stage{background:var(--night);border:2px solid #000;box-shadow:5px 5px 0 #000;padding:10px}
+.fig{position:relative;aspect-ratio:192/100}.fig canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;background:#24223a}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.bar button{background:#2c2945;color:#fff;border-color:#000;box-shadow:2px 2px 0 #000;min-height:40px;font-size:14px}
+.bar .lab{color:#9d99b3;font-size:13px;margin-right:2px}
+.bar .on{background:var(--ttp)}
+.chip{display:inline-block;font-size:12px;font-weight:600;padding:1px 7px;border:1.5px solid var(--line);white-space:nowrap}
+.chip.ml{background:var(--ml);color:var(--mlink);border-color:var(--mlink)}
+.chip.tt{background:var(--tt);color:#fff;border-color:#000;box-shadow:-2px 0 0 var(--ttc),2px 0 0 var(--ttp)}
+.chip.full{background:#fff3a8;color:#5c4b00}.chip.src{background:var(--soft);border-color:transparent;color:var(--mute)}
+.feed{list-style:none;margin:0;padding:0;max-height:330px;overflow:auto;font-size:14px}
+.feed li{display:grid;grid-template-columns:44px auto 1fr;gap:8px;padding:6px 0;border-bottom:1px dashed var(--soft);align-items:baseline}
+.feed time{font-family:"Pixelify Sans";color:var(--mute)}
+.big{font-family:"Pixelify Sans";font-size:clamp(40px,6vw,56px);line-height:1}
+.meter{height:14px;border:2px solid var(--line);background:var(--soft);margin:8px 0}.meter i{display:block;height:100%;background:var(--ttc)}
+.meter.h i{background:var(--ok)}
+.check{list-style:none;padding:0;margin:0}.check li{display:flex;gap:10px;align-items:center;padding:6px 0;font-size:15px}
+.check .st{width:22px;height:22px;flex:none;border:2px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700}
+.check .done .st{background:var(--ok);color:#fff;border-color:var(--ok)}.check .done span{color:var(--mute);text-decoration:line-through}
+.check a{color:inherit;font-size:13px;margin-left:auto;white-space:nowrap}
+.plaq{display:flex;flex-wrap:wrap;gap:8px}.plaq div{border:2px solid var(--line);padding:6px 10px;font-size:13px;background:var(--soft);opacity:.45}.plaq div.got{opacity:1;background:#ffe9a6;color:#3a2c00;box-shadow:2px 2px 0 var(--sh)}
+.plaq b{display:block;font-family:"Pixelify Sans";font-size:15px}
+.resumo{font-size:17px;margin:0}.resumo b{font-family:"Pixelify Sans";font-size:20px}
+.kan{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:1000px){.kan{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.kan{grid-template-columns:minmax(0,1fr)}}
+.col{background:var(--soft);border:2px solid var(--line);padding:10px;min-height:200px}
+.col h3{display:flex;justify-content:space-between;font-size:18px}
+.oc{background:var(--card);border:2px solid var(--line);box-shadow:3px 3px 0 var(--sh);padding:10px;margin-bottom:10px;font-size:14px}
+.oc .r{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.oc .r b{font-family:"Pixelify Sans";font-size:17px;margin-right:auto}
+.oc p{margin:6px 0 0}.oc .sub{color:var(--mute);font-size:13px}.oc button{margin-top:8px;width:100%}
+.oc.late{border-color:var(--bad);box-shadow:3px 3px 0 var(--bad)}.oc .lt{color:var(--bad);font-weight:600}.oc .soon{color:var(--warn);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--soft);vertical-align:top}th{font-size:13px;color:var(--mute);font-weight:600;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tw{overflow-x:auto}
+.z{color:var(--bad);font-weight:600}.lo{color:var(--warn);font-weight:600}.okc{color:var(--ok);font-weight:600}
+.form{display:grid;gap:12px}.two{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.comp{display:grid;grid-template-columns:minmax(0,1fr) 90px 44px;gap:8px;margin-bottom:8px}
+.msg{margin:0;font-size:14px;min-height:20px}.msg.e{color:var(--bad)}.msg.s{color:var(--ok)}
+.qc{display:grid;gap:8px;margin-bottom:14px}.qc q{font-size:17px;quotes:"“" "”"}.qc .ans{border-left:4px solid var(--ok);padding-left:10px;color:var(--mute)}
+.mk{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
+.mk .box h3{display:flex;gap:8px;align-items:center}
+.srow{display:grid;grid-template-columns:auto minmax(0,1fr) 120px auto;gap:10px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--soft)}
+.srow input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--ttp)}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.addr{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.addr span{border:2px solid var(--line);padding:4px 8px;font-family:"Pixelify Sans"}
+#toasts{position:fixed;right:14px;bottom:14px;display:grid;gap:8px;z-index:50;max-width:min(360px,calc(100vw - 28px))}
+.toast{background:var(--night);color:#fff;border:2px solid #000;box-shadow:3px 3px 0 #000;padding:10px 12px;font-size:14px;animation:pop .25s steps(3)}
+@keyframes pop{from{transform:translateY(12px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.toast{animation:none}}
+.worksum{display:none}body.work .stage,body.work .gamey{display:none}body.work .worksum{display:grid}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:2px solid var(--soft)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.two{grid-template-columns:minmax(0,1fr)}.srow{grid-template-columns:auto minmax(0,1fr)}.hs{display:none}.top{position:static}.tabs{top:0!important}}
+.np{border:2px dashed var(--line);padding:12px;display:grid;gap:10px;background:var(--soft)}.np[hidden]{display:none}.three{display:grid;gap:10px;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr)}@media(max-width:600px){.three{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.imp{display:grid;gap:10px}.imp .it{border:2px solid var(--line);padding:10px;background:var(--soft);display:grid;gap:6px}
+.imp .it .r{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.imp .acts{display:flex;gap:8px;flex-wrap:wrap}
+.conf{font-size:12px;font-weight:600;padding:1px 6px;border:1.5px solid currentColor}.conf.alta{color:var(--ok)}.conf.media{color:var(--warn)}.conf.baixa{color:var(--bad)}
+.impact{border-left:6px solid var(--ttp)}.impact ul{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:6px}.impact li{border:2px solid var(--line);padding:3px 8px;font-size:14px;background:var(--card)}
+.impact s{color:var(--mute)}
+.uses{display:flex;flex-wrap:wrap;gap:4px}
+.st-prep{color:var(--warn);font-weight:600}.st-transito{color:var(--ttc);font-weight:600}.st-recebido{color:var(--ok);font-weight:600}
+:root[data-theme=light] .st-transito,.st-transito{color:light-dark(#0a7c86,#25f4ee)}
+
+.logo{background:var(--ml)}
+.voltar{color:#fff;font-size:14px;text-decoration:underline;min-height:44px;display:flex;align-items:center}
+.aviso-topo{background:#fff3a8;color:#3a2c00;border-bottom:2px solid #000;padding:10px max(3vw,14px);font-size:15px}
+.aviso-topo a{color:inherit;font-weight:600}
+.btnlink{display:inline-flex;align-items:center;min-height:36px;padding:0 10px;border:2px solid var(--line);background:var(--card);color:var(--ink);box-shadow:2px 2px 0 var(--sh);font-weight:600;font-size:14px;text-decoration:none;margin-top:10px}
+.oc a,.qc a,td a{color:inherit}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script><script src="/estoque/config.js"></script></head><body>
+<header class="top" id="top">
+  <div class="brand px"><span class="logo" aria-hidden="true"></span>Estoque pixel</div>
+  <div class="clock" id="clock" title="Hora agora">--:--</div>
+  <div class="hs"><span>Score da conta<b id="hScore">0</b></span><span>Saúde<b id="hHealth">0</b></span></div>
+  <div class="end">
+    <a class="voltar" href="/">Painel de vendas</a>
+    <button id="bSom" class="sm" aria-pressed="false">Som desligado</button>
+    <label class="sw"><input type="checkbox" id="work"> Modo só trabalho</label>
+  </div>
+</header>
+<nav class="tabs" id="tabs" aria-label="Abas">
+  <a href="#armazem">Armazém</a><a href="#pedidos">Pedidos <span class="badge" id="bdP"></span></a><a href="#estoque">Estoque</a><a href="#anuncios">Anúncios <span class="badge" id="bdA"></span></a><a href="#envio-full">Envio Full</a><a href="#perguntas">Perguntas <span class="badge" id="bdQ"></span></a><a href="#configuracoes">Configurações</a>
+</nav>
+<div class="aviso-topo" id="avisoTopo" hidden></div>
+<main>
+<section class="view" id="v-armazem">
+  <div class="head"><div><h2>Seu armazém, ao vivo</h2><p>Cada prateleira é um produto, com o SKU na placa. Use os botões acima da cena para trocar de depósito. Os bonequinhos só se mexem quando chega um aviso de verdade do Mercado Livre (venda, NF, envio, pergunta, anúncio novo) ou quando você movimenta o estoque.</p></div></div>
+  <div class="stage">
+    <div class="bar" id="depBar" style="margin:0 0 10px"></div>
+    <div class="fig"><canvas id="cv" width="768" height="400" aria-label="Armazém em pixel art: porta do Mercado Livre à esquerda, mesa de NF, prateleiras por endereço, mesa de expedição, rua com van e caminhão e galpão Full do Mercado Livre à direita"></canvas></div>
+    <div class="bar"><button id="bSync">Buscar novidades no ML</button><span class="lab" id="lbStatus"></span></div>
+  </div>
+  <div class="grid gamey" style="margin-top:18px">
+    <div class="box"><h3>Eventos e sincronização</h3><ul class="feed" id="feed"></ul></div>
+    <div class="box"><h3>Score da conta</h3><div class="big" id="aScore"></div><div class="meter"><i id="aScoreM"></i></div><p class="note" id="aScoreN"></p>
+      <h3 style="margin-top:18px">Saúde do armazém</h3><div class="big" id="aHealth"></div><div class="meter h"><i id="aHealthM"></i></div><p class="note">Últimos 7 dias. Sobe com NF rápida e envio no prazo. Cai com atraso e ruptura.</p>
+      <h3 style="margin-top:18px">Ofensivas</h3><ul class="check" id="streaks"></ul></div>
+    <div class="box"><h3>Resumo do dia</h3><p class="resumo" id="resumo"></p>
+      <h3 style="margin-top:18px">Missões do gerente</h3><ul class="check" id="missions"></ul>
+      <h3 style="margin-top:18px">Conquistas</h3><div class="plaq" id="ach"></div></div>
+  </div>
+  <div class="grid worksum" id="workSum"></div>
+</section>
+
+<section class="view" id="v-pedidos">
+  <div class="head"><div><h2>Pedidos</h2><p>Fila ordenada pelo limite de envio do Mercado Livre. O estoque é reservado na venda e baixado da prateleira quando a NF sai e a separação começa. As etapas andam sozinhas com os avisos do ML; os botões servem para quando você estiver na frente do ML.</p></div></div>
+  <div class="kan" id="kan"></div>
+</section>
+
+<section class="view" id="v-estoque">
+  <div class="head"><div><h2>Estoque por produto</h2><p>Cada prateleira guarda um produto só. Um produto pode ter prateleira em mais de um depósito, e o disponível dos anúncios soma todos os depósitos.</p></div></div>
+  <div class="box tw"><table class="stack" id="tSkus"></table></div>
+  <div class="grid" style="margin-top:18px">
+    <form class="box form" id="fProd"><h3>Cadastrar produto</h3>
+      <div class="two"><div><label for="pSku">SKU base</label><input id="pSku" placeholder="Ex.: POTE-500" autocomplete="off"></div>
+        <div><label for="pNome">Nome</label><input id="pNome" placeholder="Ex.: Pote hermético 500 ml" autocomplete="off"></div></div>
+      <div class="two"><div><label for="pDep">Depósito</label><select id="pDep" class="depsel"></select></div><div><label for="pQ">Quantidade inicial</label><input id="pQ" type="number" min="0" value="0" inputmode="numeric"></div></div>
+      <button>Cadastrar e criar prateleira</button><p class="msg" id="pMsg"></p></form>
+    <form class="box form" id="fEnt"><h3>Entrada de mercadoria</h3>
+      <div><label for="eSku">Produto</label><select id="eSku" class="skusel"></select></div>
+      <div class="two"><div><label for="eDep">Depósito</label><select id="eDep" class="depsel"></select></div><div><label for="eQ">Quantidade</label><input id="eQ" type="number" min="1" value="12" inputmode="numeric"></div></div>
+      <button>Registrar entrada</button><p class="msg" id="eMsg"></p></form>
+    <form class="box form" id="fMov"><h3>Transferir entre depósitos</h3>
+      <div><label for="mSku">Produto</label><select id="mSku" class="skusel"></select></div>
+      <div class="two"><div><label for="mFrom">Origem</label><select id="mFrom" class="depsel"></select></div><div><label for="mTo">Destino</label><select id="mTo" class="depsel"></select></div></div>
+      <div><label for="mQ">Quantidade</label><input id="mQ" type="number" min="1" value="6" inputmode="numeric"></div>
+      <button>Transferir</button><p class="msg" id="mMsg"></p><p class="note" style="margin:0">Para mandar ao Full use a aba Envio Full, que tira os itens certos de cada anúncio.</p></form>
+    <form class="box form" id="fAdj"><h3>Acertar saldo (contagem)</h3>
+      <div><label for="jSku">Produto</label><select id="jSku" class="skusel"></select></div>
+      <div class="two"><div><label for="jDep">Depósito</label><select id="jDep" class="depsel"></select></div><div><label for="jQ">Saldo contado</label><input id="jQ" type="number" min="0" value="0" inputmode="numeric"></div></div>
+      <button>Acertar saldo</button><p class="msg" id="jMsg"></p><p class="note" style="margin:0">Use depois de contar a prateleira. A diferença fica no histórico.</p></form>
+  </div>
+  <div class="box" style="margin-top:18px"><h3>Prateleiras por depósito</h3><div class="tw"><table class="stack" id="tShelf"></table></div></div>
+  <div class="box" style="margin-top:18px"><div class="head" style="margin:0 0 8px"><h3 style="margin:0">Histórico de movimentações</h3><div style="width:220px"><label for="hSku">Filtrar por SKU</label><select id="hSku"></select></div></div>
+    <div class="tw"><table class="stack" id="tMov"></table></div></div>
+</section>
+
+<section class="view" id="v-anuncios">
+  <div class="head"><div><h2>Anúncios e disponível no Mercado Livre</h2><p>Disponível = menor valor de saldo livre do SKU ÷ unidades por venda, arredondado para baixo. Uma venda em qualquer anúncio recalcula todos os que usam o mesmo produto e o app envia o novo disponível ao Mercado Livre.</p></div>
+    <button class="ghost" id="bImp">Importar anúncios do ML</button></div>
+  <div class="box imp-box" id="impBox" style="margin-bottom:18px" hidden><h3 id="impH">Anúncios novos: cadastre os itens que compõem</h3><p class="note" style="margin:0 0 10px">Quando um anúncio é criado no Mercado Livre, o ML avisa o app e ele aparece aqui sozinho. O app sugere os produtos pelo SKU do anúncio ou lendo o título. Confira, ajuste ou crie o produto e aceite. Enquanto não tiver os itens cadastrados, o app não mexe no disponível desse anúncio.</p><div class="imp" id="impList"></div><button class="sm" id="impAll" style="margin-top:12px">Aceitar todas as sugestões de confiança alta</button></div>
+  <div class="box impact" id="impact" style="margin-bottom:18px" hidden></div>
+  <div class="box tw"><table class="stack" id="tList"></table></div>
+  <div class="grid" style="margin-top:18px">
+    <form class="box form" id="fList"><h3 id="flT">Escolha um anúncio para editar</h3>
+      <div class="two"><div><label for="lId">Anúncio</label><input id="lId" disabled></div>
+        <div><label for="lLoc">Estoque de origem</label><select id="lLoc"><option value="dep">Depósito próprio</option><option value="full">Full Mercado Livre</option></select></div></div>
+      <div><label for="lTit">Título</label><input id="lTit" disabled></div>
+      <div><label>Composição (produto × unidades por venda)</label><div id="lComp"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="ghost sm" id="lAdd">Adicionar item</button><button type="button" class="ghost sm" id="npOpen" aria-expanded="false">Criar produto novo aqui</button></div></div>
+      <div class="np" id="np" hidden><h3 style="font-size:17px;margin:0">Produto novo</h3><p class="note" style="margin:0">Ele é cadastrado no estoque, ganha uma prateleira no depósito e entra direto nesta composição.</p>
+        <div class="two"><div><label for="npSku">SKU base</label><input id="npSku" autocomplete="off"></div><div><label for="npNome">Nome</label><input id="npNome" autocomplete="off"></div></div>
+        <div class="three"><div><label for="npDep">Depósito</label><select id="npDep" class="depsel"></select></div><div><label for="npQ">Qtd em estoque</label><input id="npQ" type="number" min="0" value="0" inputmode="numeric"></div><div><label for="npU">Por venda</label><input id="npU" type="number" min="1" value="1" inputmode="numeric"></div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="sm" id="npSave">Criar e adicionar</button><button type="button" class="ghost sm" id="npCancel">Cancelar</button></div><p class="msg" id="npMsg"></p></div>
+      <p class="note" id="lPrev"></p>
+      <div class="two"><button id="lSave">Salvar composição</button><button type="button" class="ghost" id="lNew">Limpar</button></div><p class="msg" id="lMsg"></p></form>
+    <div class="box"><h3>Ranking de anúncios</h3><div class="tw"><table id="tRank"></table></div><p class="note">Unidades vendidas, contadas pelos pedidos que chegaram ao app.</p></div>
+  </div>
+</section>
+
+<section class="view" id="v-envio-full">
+  <div class="head"><div><h2>Envio Full</h2><p>Escolha o anúncio e quantos vão para o Full. O app tira do depósito a quantidade certa de cada produto da composição. No Full o saldo é do próprio Mercado Livre, contado por anúncio.</p></div></div>
+  <div class="grid">
+    <form class="box form" id="fFull"><h3>Novo envio</h3>
+      <div class="two"><div><label for="fLid">Anúncio</label><select id="fLid"></select></div>
+        <div><label for="fQ">Quantidade do anúncio</label><input id="fQ" type="number" min="1" value="10" inputmode="numeric"></div></div>
+      <div class="tw"><table id="tFullPrev"></table></div>
+      <button>Criar envio e tirar do depósito</button><p class="msg" id="fMsg"></p></form>
+    <div class="box"><h3>Estoque no Full por anúncio</h3><div class="tw"><table class="stack" id="tFullStock"></table></div><p class="note">No Full o saldo é contado por anúncio, porque o kit já vai montado. O número vem do Mercado Livre.</p></div>
+  </div>
+  <div class="box" style="margin-top:18px"><h3>Envios</h3><div class="tw"><table class="stack" id="tShip"></table></div></div>
+</section>
+
+<section class="view" id="v-perguntas">
+  <div class="head"><div><h2>Perguntas dos compradores</h2><p>A resposta sai pelo app direto para o Mercado Livre. Perguntas respondidas no site do ML saem da lista sozinhas.</p></div>
+    <div style="width:220px"><label for="qF">Mostrar</label><select id="qF"><option value="open">Sem resposta</option><option value="all">Todas</option></select></div></div>
+  <div id="qList"></div>
+</section>
+
+<section class="view" id="v-configuracoes">
+  <div class="head"><div><h2>Configurações</h2><p>Tudo o que entra no score da conta. Cada item configurado também aparece no armazém.</p></div></div>
+  <div class="mk" id="mkCards"></div>
+  <div class="grid" style="margin-top:18px">
+    <div class="box"><h3>Depósitos</h3><div id="locs"></div>
+      <form class="form" id="fDep" style="margin-top:12px"><div class="two"><div><label for="dNome">Nome do depósito</label><input id="dNome" placeholder="Ex.: Depósito Guarulhos" autocomplete="off"></div><div><label for="dEnd">Endereço físico</label><input id="dEnd" placeholder="Rua, número · cidade" autocomplete="off"></div></div><button class="ghost sm" style="justify-self:start">Adicionar depósito</button><p class="msg" id="aMsg"></p></form></div>
+    <div class="box"><h3>Limite de envio</h3>
+      <div><label for="cML">Mercado Livre (coleta)</label><input type="time" id="cML"></div>
+      <p class="note">Usado só quando o Mercado Livre não informa o prazo de despacho do pedido. Pedidos feitos antes do horário vencem no mesmo dia; depois dele, no dia seguinte.</p></div>
+    <div class="box"><h3>Alertas sonoros</h3><div id="sRows"></div><p class="note">Os alertas tocam em qualquer aba quando o som está ligado no topo. A escolha fica guardada neste navegador.</p></div>
+    <div class="box"><h3>Checklist do score</h3><ul class="check" id="scoreList"></ul></div>
+  </div>
+</section>
+</main>
+<div id="toasts" aria-live="polite"></div>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const CH={ml:{n:'Mercado Livre',s:'ML'}};
+const chip=ch=>`<span class="chip ${ch}">${CH[ch].s}</span>`;
+/* tempo: minutos desde 1970 (UTC). hm mostra no fuso do navegador */
+const nowMin=()=>Math.floor(Date.now()/60000);
+const min=s=>s?Math.floor(Date.parse(s)/60000):null;
+const hm=m=>m==null?'--:--':new Date(m*60000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+const dia=m=>new Date(m*60000).toDateString();
+const dayLbl=m=>dia(m)===dia(S.T)?'hoje':dia(m)===dia(S.T+1440)?'amanhã':new Date(m*60000).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+const quando=m=>m==null?'':(dia(m)===dia(S.T)?hm(m):new Date(m*60000).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' '+hm(m));
+const dur=m=>m>=60?Math.floor(m/60)+'h'+String(m%60).padStart(2,'0'):m+' min';
+const norm=s=>String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+const meiaNoite=()=>{const d=new Date();d.setHours(0,0,0,0);return Math.floor(d.getTime()/60000)};
+
+/* ---------- servidor ---------- */
+const API=((window.EP||{}).api||'').replace(/\/$/,'');
+function sessao(){try{const s=JSON.parse(localStorage.getItem('duo_sessao')||'null');if(!s||!s.token||s.expira_em*1000<Date.now())return null;return s}catch(_){return null}}
+const entrar=()=>{location.href='/login?volta='+encodeURIComponent('/estoque'+location.hash)};
+if(!sessao())entrar();
+async function api(caminho,corpo,metodo){const s=sessao();if(!s){entrar();throw new Error('Faça login')}
+ let r;try{r=await fetch(API+caminho,{method:metodo||(corpo===undefined?'GET':'POST'),headers:{'Content-Type':'application/json',Authorization:'Bearer '+s.token},body:corpo===undefined?undefined:JSON.stringify(corpo)})}
+ catch(_){throw new Error('Não consegui falar com o servidor. Ele pode estar acordando: tente de novo em alguns segundos.')}
+ if(r.status===401){entrar();throw new Error('Sessão expirada')}
+ let j=null;try{j=await r.json()}catch(_){}
+ if(!r.ok)throw new Error(j&&typeof j.detail==='string'?j.detail:'Erro '+r.status);return j}
+
+/* ---------- estado (vem do servidor) ---------- */
+const lerLS=(k,p)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):p}catch(_){return p}};
+const S={T:nowMin(),sound:false,work:false,pronto:false,last:0,viewDep:null,drafts:{},
+ deps:[],skus:[],addrs:[],saldo:{},listings:[],orders:[],shipments:[],questions:[],moves:[],feed:[],
+ conn:{ml:false},mlcfg:{},cutoff:{ml:''},syncOn:false,health:0,streak:0,ruptToday:false,met:{},impact:null,v7:{},
+ snd:lerLS('ep-snd',{venda:{on:true,t:'moeda'},pergunta:{on:true,t:'bip'},nf:{on:false,t:'sino'},limite:{on:true,t:'alarme'},baixo:{on:true,t:'alarme'}}),
+ ach:new Set(lerLS('ep-ach',null)||[]),achInit:lerLS('ep-ach',null)!==null,avisados:new Set()};
+function aplicar(x){
+ S.deps=x.depositos.map(d=>({id:String(d.id),nome:d.nome,end:d.endereco}));
+ S.skus=x.produtos.map(p=>({sku:p.sku,nome:p.nome,col:p.cor||'#cccccc'}));
+ S.addrs=x.prateleiras.map(p=>p.deposito_id+'/'+p.codigo);S.saldo={};
+ for(const p of x.prateleiras){(S.saldo[p.sku]=S.saldo[p.sku]||{})[p.deposito_id+'/'+p.codigo]=p.saldo}
+ S.listings=x.anuncios.map(a=>({id:a.chave,item:a.item_id,ch:'ml',tit:a.titulo+(a.variacao_nome?' · '+a.variacao_nome:''),loc:a.origem,comp:a.comp||[],sug:a.sug||[],conf:a.confianca,novo:!!a.novo,
+  T:min(a.chegou_em),status:a.status,qml:a.qtd_ml,calc:a.calculado,sent:a.enviado,sentT:min(a.enviado_em),err:a.erro_envio,link:a.permalink,skuMl:a.sku_ml}));
+ S.orders=x.pedidos.map(o=>({id:o.id,lid:o.chave,qtd:o.qtd||1,ch:'ml',st:o.etapa,T:min(o.criado_em),dl:min(o.limite_em),full:!!o.full_ml,picks:o.picks||[],tShip:min(o.enviado_em),late:!!o.atrasado,tit:o.titulo}));
+ S.shipments=x.envios_full.map(e=>({id:'ENV-'+e.id,n:e.id,lid:e.chave,ch:'ml',q:e.qtd,st:e.status,T:min(e.criado_em),tR:min(e.recebido_em),picks:e.picks||[]}));
+ S.questions=x.perguntas.map(q=>({id:q.id,ch:'ml',lid:q.item_id,T:min(q.criado_em),q:q.texto,a:q.status==='ANSWERED'?(q.resposta||'(respondida)'):null,
+  fechada:q.status!=='UNANSWERED'&&q.status!=='ANSWERED',via:q.via==='fora'?'direto no site do Mercado Livre':null,app:q.via==='app',aT:min(q.respondida_em)}));
+ S.moves=x.movimentos.map(m=>({T:min(m.quando),tipo:m.tipo,sku:m.sku,de:m.de,para:m.para,q:m.qtd,ref:m.ref}));
+ S.feed=[...x.eventos].reverse().map(e=>({T:min(e.quando),src:e.origem||'app',txt:e.texto}));
+ S.conn={ml:!!x.ml.conectado};S.mlcfg=x.ml;S.cutoff={ml:x.config.corte_ml||''};S.syncOn=!!x.config.sync_ativo;
+ S.met=x.metricas;S.health=x.metricas.saude;S.streak=x.metricas.ofensiva;S.ruptToday=x.metricas.ruptura_hoje;S.impact=x.impacto;S.v7=x.vendas_7d||{};
+ if(!S.pronto){S.last=x.ultimo_evento||0}
+ if(!S.viewDep||!DEP(S.viewDep))S.viewDep=S.deps[0]?.id||null;
+ S.pronto=true}
+
+/* ---------- regras de estoque (iguais às do servidor) ---------- */
+const L=id=>S.listings.find(l=>l.id===id),SKU=id=>S.skus.find(s=>s.sku===id),LI=item=>S.listings.find(l=>l.item===item);
+const depOf=a=>String(a).split('/')[0],codeOf=a=>String(a).split('/')[1]||a,DEP=id=>S.deps.find(d=>d.id===String(id));
+const skuAt=a=>S.skus.find(s=>S.saldo[s.sku]?.[a]!==undefined);
+const where=a=>(a&&String(a).includes('/')&&DEP(depOf(a)))?DEP(depOf(a)).nome+' · '+codeOf(a):(a??'');
+const shelfOf=(dep,sku)=>S.addrs.find(a=>depOf(a)===String(dep)&&S.saldo[sku]?.[a]!==undefined);
+const qtyIn=sku=>S.addrs.reduce((t,a)=>t+(S.saldo[sku]?.[a]||0),0);
+const open=o=>o.st==='venda'||o.st==='nf';
+function reserved(sku){let r=0;for(const o of S.orders)if(open(o)&&!o.full){const l=L(o.lid);if(l)for(const c of l.comp)if(c.sku===sku)r+=c.u*o.qtd}return r}
+const free=sku=>qtyIn(sku)-reserved(sku);
+const fullQ=l=>Math.max(0,l.qml||0);
+function avail(l){if(!l.comp.length)return null;if(l.loc==='full')return fullQ(l);return Math.max(0,Math.min(...l.comp.map(c=>Math.floor(Math.max(0,free(c.sku))/c.u))))}
+const isKit=l=>l.comp.length>1||l.comp.some(c=>c.u>1);
+const usedBy=sku=>S.listings.filter(l=>l.comp.some(c=>c.sku===sku));
+const transit=l=>S.shipments.filter(e=>e.lid===l.id&&e.st!=='recebido').reduce((a,e)=>a+e.q,0);
+const inFull=sku=>S.listings.filter(l=>l.loc==='full').reduce((t,l)=>{const c=l.comp.find(c=>c.sku===sku);return t+(c?c.u*(fullQ(l)+transit(l)):0)},0);
+function pick(comp,mult){const picks=[];for(const c of comp){let need=c.u*mult;for(const a of [...S.addrs].sort((x,y)=>(S.saldo[c.sku]?.[y]||0)-(S.saldo[c.sku]?.[x]||0))){const h=S.saldo[c.sku]?.[a]||0,q=Math.min(h,need);if(q>0){picks.push({sku:c.sku,a,q});need-=q}if(!need)break}
+ if(need)return{err:'Falta '+need+'× '+c.sku+' no depósito'}}return{picks}}
+
+/* ---------- gamificação (tudo com dados reais) ---------- */
+const SCORE=[
+ {n:'Anúncios vinculados a produtos',p:30,v:()=>S.listings.length?S.listings.filter(l=>l.comp.length).length/S.listings.length:0,go:'anuncios'},
+ {n:'Mercado Livre conectado',p:20,v:()=>+S.conn.ml,go:'configuracoes'},
+ {n:'Depósitos com endereço físico',p:15,v:()=>S.deps.length?S.deps.filter(d=>d.end).length/S.deps.length:0,go:'configuracoes'},
+ {n:'Limite de envio preenchido',p:10,v:()=>+!!S.cutoff.ml,go:'configuracoes'},
+ {n:'Todo produto com prateleira e saldo',p:10,v:()=>S.skus.length?S.skus.filter(s=>qtyIn(s.sku)>0).length/S.skus.length:0,go:'estoque'},
+ {n:'Envio do disponível ao ML ligado',p:10,v:()=>+S.syncOn,go:'configuracoes'},
+ {n:'Alertas sonoros escolhidos',p:5,v:()=>Object.values(S.snd).some(x=>x.on)?1:0,go:'configuracoes'}];
+const score=()=>Math.round(SCORE.reduce((t,s)=>t+s.p*s.v(),0));
+const ACH=[
+ {id:'porta',n:'Porta aberta',d:'Mercado Livre conectado',ok:()=>S.conn.ml},
+ {id:'kits',n:'Mestre dos kits',d:'3 ou mais anúncios kit',ok:()=>S.listings.filter(isKit).length>=3},
+ {id:'full',n:'Caminhão pro Full',d:'Criou um envio Full',ok:()=>S.shipments.length>0},
+ {id:'nfr',n:'NF relâmpago',d:'Separação até 5 min após a venda',ok:()=>!!S.met.nf_rapida},
+ {id:'vinc',n:'Tudo vinculado',d:'Nenhum anúncio sem produto',ok:()=>S.listings.length>0&&S.listings.every(l=>l.comp.length)},
+ {id:'prazo',n:'Dez no prazo',d:'10 envios no prazo hoje',ok:()=>(S.met.enviados_hoje||0)-(S.met.atrasados_hoje||0)>=10}];
+const MIS=[
+ {n:'Cadastrar os itens dos anúncios novos',ok:()=>S.listings.length>0&&S.listings.every(l=>l.comp.length),go:'anuncios'},
+ {n:'Cadastrar um produto',ok:()=>S.skus.length>0,go:'estoque'},
+ {n:'Criar um envio para o Full',ok:()=>S.shipments.length>0,go:'envio-full'},
+ {n:'Separar um pedido em até 5 min da venda',ok:()=>!!S.met.nf_rapida,go:'pedidos'},
+ {n:'Responder uma pergunta pelo app',ok:()=>S.questions.some(q=>q.app),go:'perguntas'}];
+function checkAch(){let mudou=false;for(const a of ACH)if(!S.ach.has(a.id)&&a.ok()){S.ach.add(a.id);mudou=true;if(S.achInit)aviso('conquista','Conquista: '+a.n,{})}
+ if(mudou||!S.achInit){S.achInit=true;try{localStorage.setItem('ep-ach',JSON.stringify([...S.ach]))}catch(_){}}}
+
+/* ---------- eventos reais: feed, som, toast e animação ---------- */
+const TOAST={anuncio_novo:1,resposta_externa:1,pergunta:1,limite:1,atraso:1,ruptura:1,conquista:1,baixo:1,full_recebido:1,falta:1,erro_sync:1,cancelada:1,venda:1};
+const SNDOF={venda:'venda',pergunta:'pergunta',aguardando_nf:'nf',limite:'limite',ruptura:'baixo',baixo:'baixo',atraso:'limite'};
+function aviso(tipo,txt,d){const k=SNDOF[tipo];if(k&&S.snd[k]?.on)beep(S.snd[k].t);if(TOAST[tipo])toast(txt);anim(tipo,d)}
+function animDados(e){const d=e.dados||{};switch(e.tipo){
+ case'venda':return{o:{full:!!d.full,ch:'ml'}};case'nf_emitida':return{o:{picks:d.picks||[]}};
+ case'produto':return{s:{sku:d.sku},a:d.a};case'envio_criado':return{e:{picks:d.picks||[]}};
+ case'pergunta':return{q:{ch:'ml'}};case'sync':return{ch:'ml'};default:return d}}
+
+/* ---------- sincronização com o servidor ---------- */
+let ocupado=false,falhas=0;
+async function carregar(){aplicar(await api('/api/estoque/estado'));fillSelects();checkAch();render()}
+async function tick(){if(ocupado||!S.pronto)return;ocupado=true;
+ try{const r=await api('/api/estoque/novidades?desde='+S.last);falhas=0;
+  if(r.eventos.length){S.last=r.ultimo;await carregar();for(const e of r.eventos)aviso(e.tipo,e.texto,animDados(e))}
+  avisoTopo()}
+ catch(e){falhas++;if(falhas===3)toast(e.message)}finally{ocupado=false}}
+async function acao(fn,okMsg,idMsg){try{const r=await fn();if(idMsg&&okMsg)msg(idMsg,typeof okMsg==='function'?okMsg(r):okMsg,1);
+  const s=r&&r.sync;if(s&&s.erro)toast('Mercado Livre: '+s.erro);await tick();return r}
+ catch(e){idMsg?msg(idMsg,e.message):toast(e.message);return null}}
+function avisoTopo(){const t=$('#avisoTopo');let h='';
+ if(S.pronto&&!S.mlcfg.configurado)h='O servidor ainda não tem os dados da aplicação do Mercado Livre. Veja o passo a passo no LEIA-ME do repositório.';
+ else if(S.pronto&&!S.conn.ml)h='Mercado Livre não conectado. <a href="/integracoes">Conectar na tela Integrações</a> e depois volte aqui para importar os anúncios.';
+ else if(S.pronto&&!S.syncOn)h='Modo ensaio: o app calcula o disponível, mas ainda não envia ao Mercado Livre. Confira os números e <a href="#configuracoes">ligue o envio em Configurações</a>.';
+ t.innerHTML=h;t.hidden=!h;
+ const ult=S.feed.find(f=>String(f.src).startsWith('webhook'));$('#lbStatus').textContent=S.conn.ml?(ult?'Último aviso do ML: '+quando(ult.T):'Aguardando avisos do ML'):'ML desconectado'}
+
+/* ---------- som ---------- */
+let ac;function beep(t){if(!S.sound)return;try{ac=ac||new AudioContext();const seq={moeda:[[988,.07],[1319,.14]],sino:[[1568,.3]],bip:[[660,.08],[0,.05],[660,.08]],alarme:[[440,.12],[330,.12],[440,.12]]}[t];let x=ac.currentTime;
+ for(const[f,d]of seq){if(f){const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=f;g.gain.setValueAtTime(.05,x);g.gain.exponentialRampToValueAtTime(.001,x+d);o.connect(g).connect(ac.destination);o.start(x);o.stop(x+d)}x+=d}}catch(e){}}
+function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;$('#toasts').prepend(t);setTimeout(()=>t.remove(),5200);while($('#toasts').children.length>3)$('#toasts').lastChild.remove()}
+
+/* ---------- cena 2D: só reage a eventos ---------- */
+const cv=$('#cv'),g=cv.getContext('2d'),P=4;g.imageSmoothingEnabled=false;
+const px=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(Math.round(x)*P,Math.round(y)*P,Math.round(w)*P,Math.round(h)*P)};
+const tx=(s,x,y,c,sz=5)=>{g.fillStyle=c;g.font=`${sz*P}px "Pixelify Sans",monospace`;g.fillText(s,x*P,y*P)};
+const mk=(x,y,col,o={})=>({x,y,home:[x,y],col,q:[],cur:null,f:0,...o});
+const A={nf:mk(30,37,'#3d6fd8'),sep:mk(100,48,'#8a4fd0'),exp:mk(124,58,'#1aa38a'),rec:mk(132,30,'#e0782f'),full:mk(176,72,'#f2c200')};
+const V={truck:mk(146,-26,null,{v:1}),van:mk(146,72,null,{v:1})};
+let fly=[],bub=[],flash={ml:0},fr=0;
+const DOOR={ml:[8,28]};
+const slot=i=>({x:44+(i%4)*22,y:i<4?14:62,r:i<4?0:1});
+function shelf(a){return slot(S.addrs.filter(x=>depOf(x)===depOf(a)).indexOf(a))}
+function front(a){if(a==='FULL')return[170,56];if(!a||depOf(a)!==S.viewDep||shelf(a).y===undefined||S.addrs.filter(x=>depOf(x)===depOf(a)).indexOf(a)>7)return[139,14];const s=shelf(a);return[s.x+7,s.r?s.y-4:s.y+26]}
+function moveTo(a,[x,y],sp){sp=sp||(a.v?1:.7);const dx=x-a.x,dy=y-a.y,d=Math.hypot(dx,dy);if(d<=sp){a.x=x;a.y=y;return true}a.x+=dx/d*sp;a.y+=dy/d*sp;a.f++;return false}
+function run(a){if(!a.cur){a.cur=a.q.shift()||null;if(!a.cur){moveTo(a,a.home);return}}const s=a.cur[0];if(!s){a.cur=null;return}
+ if(s.to){if(moveTo(a,s.to))a.cur.shift()}else if(s.wait!=null){a.busy=true;if(--s.wait<=0){a.busy=false;a.cur.shift()}}
+ else if(s.until){if(s.until())a.cur.shift()}else if('carry'in s){a.carry=s.carry;a.cur.shift()}else if(s.fn){s.fn();a.cur.shift()}}
+const vanHome=()=>!V.van.cur&&!V.van.q.length&&V.van.y===72;
+function flier(from,to,col){fly.push({x0:from[0],y0:from[1],x1:to[0],y1:to[1],t:0,col})}
+const col=s=>SKU(s)?.col||'#ccc';
+function anim(t,d){if(S.work||!d)return;const o=d.o;
+ if(t==='venda'){o.full?flier(DOOR.ml,[172,40],'#fffbe0'):flier(DOOR.ml,[30,42],'#fffbe0')}
+ else if(t==='nf_emitida'){A.nf.q.push([{to:A.nf.home},{wait:24},{fn:()=>flier([31,40],[100,56],'#fffbe0')}]);
+  A.sep.q.push([{wait:34},...(o.picks||[]).flatMap(p=>[{to:front(p.a)},{wait:8},{carry:col(p.sku)}]),{to:[112,50]},{carry:null}])}
+ else if(t==='enviado'){A.exp.q.push([{to:[120,52]},{carry:'#c9a36b'},{to:[134,74]},{until:vanHome},{to:[140,74]},{carry:null},{fn:()=>V.van.q.push([{to:[146,112]},{wait:50},{to:[146,72]}])},{to:A.exp.home}])}
+ else if(t==='full_enviado'){A.full.q.push([{to:[172,56]},{wait:8},{carry:'#c9a36b'},{to:[176,90]},{carry:null}])}
+ else if(t==='entrada'){if(!d.a||depOf(d.a)!==S.viewDep)return;const trips=Math.min(3,Math.ceil((d.q||1)/10));
+  V.truck.q.push([{to:[146,6]},{fn:()=>V.truck.unl=(V.truck.unl||0)+1},{until:()=>!V.truck.unl},{to:[146,-26]}]);
+  A.rec.q.push([{until:()=>V.truck.unl},...Array.from({length:trips},()=>[{to:[139,12]},{carry:col(d.sku)},{to:front(d.a)},{wait:6},{carry:null}]).flat(),{fn:()=>V.truck.unl=0}])}
+ else if(t==='produto'){if(!d.a||depOf(d.a)!==S.viewDep)return;A.rec.q.push([{to:[134,44]},{carry:col(d.s.sku)},{to:front(d.a)},{wait:10},{carry:null}])}
+ else if(t==='ajuste'){if(!d.a||depOf(d.a)!==S.viewDep)return;A.rec.q.push([{to:front(d.a)},{wait:16}])}
+ else if(t==='transferencia'){A.rec.q.push([{to:front(d.de)},{wait:8},{carry:col(d.sku)},{to:front(d.para)},{carry:null}])}
+ else if(t==='envio_criado'){A.sep.q.push([...(d.e.picks||[]).flatMap(p=>[{to:front(p.a)},{wait:10},{carry:col(p.sku)}]),{to:[132,46]},{carry:null}])}
+ else if(t==='envio_despachado'){A.rec.q.push([{to:[132,46]},{carry:'#c9a36b'},{to:[139,48]},{to:[159,50]},{carry:null},{to:[139,48]}])}
+ else if(t==='full_recebido'){A.full.q.push([{to:[164,52]},{carry:'#c9a36b'},{to:front('FULL')},{wait:10},{carry:null}])}
+ else if(t==='pergunta')bub.push({ch:'ml',t:260});
+ else if(t==='sync')flash.ml=50;
+ else if(t==='atraso')A.exp.alert=200}
+function resetScene(){for(const a of[...Object.values(A),...Object.values(V)]){a.q=[];a.cur=null;a.carry=null;a.busy=false;a.x=a.home[0];a.y=a.home[1]}V.truck.unl=0;fly=[];bub=[]}
+function person(a){const b=Math.floor(a.f/6)%2,bob=a.busy&&fr%12<6?1:0;px(a.x-1,a.y-9-bob,3,3,'#f1c9a5');px(a.x-1,a.y-10-bob,3,1,'#3a2a20');px(a.x-1,a.y-6,3,4,a.col);px(a.x-1,a.y-2,1,2-b,'#2b2b35');px(a.x+1,a.y-2,1,1+b,'#2b2b35');
+ if(a.carry)px(a.x-2,a.y-13,5,3,a.carry);if(a.alert&&fr%30<18){px(a.x,a.y-17,1,3,'#ff4d4d');px(a.x,a.y-13,1,1,'#ff4d4d')}}
+function draw(){fr++;px(0,0,192,100,'#2e2b44');
+ for(let y=10;y<100;y+=6)for(let x=12+(y/6%2)*6;x<138;x+=12)px(x,y,6,6,'#34314c');
+ px(0,0,140,10,'#433f63');px(0,9,140,1,'#000');px(138,10,2,90,'#433f63');px(138,4,2,16,'#2e2b44');px(138,40,2,14,'#2e2b44');px(138,66,2,16,'#2e2b44');px(0,10,2,90,'#433f63');
+ [...S.ach].forEach((id,i)=>{px(46+i*10,2,7,6,'#000');px(47+i*10,3,5,4,'#ffd34d');px(49+i*10,4,1,2,'#b07a00')});
+ {const[,cy]=DOOR.ml,y=cy-9;
+  if(!S.conn.ml){px(0,y,9,18,'#5a4a3a');for(let k=0;k<3;k++)px(0,y+3+k*5,9,2,'#8a7058')}
+  else{px(0,y,9,18,'#ffe600');px(1,y+2,7,14,'#f5d800');tx('ML',1.5,y+11,'#2d3277',5)}
+  if(flash.ml>0){flash.ml--;if(flash.ml%10<5){px(10,y+2,1,2,'#9dff9d');px(12,y+1,1,4,'#9dff9d');px(14,y,1,6,'#9dff9d')}}}
+ px(22,40,16,6,'#7a5230');px(22,40,16,1,'#a0703f');px(23,46,1,4,'#5a3a20');px(36,46,1,4,'#5a3a20');
+ const nfp=S.orders.filter(o=>!o.full&&open(o)).length;for(let i=0;i<Math.min(nfp,8);i++)px(24,39-i,5,1,i%2?'#fffbe0':'#e8e2c8');
+ if(nfp)tx(String(nfp),30,39,'#fffbe0',5);
+ const da=S.addrs.filter(a=>depOf(a)===S.viewDep);
+ for(let i=0;i<8;i++){const a=da[i],s=slot(i);if(!a){for(let k=0;k<14;k+=3){px(s.x+k,s.y,1,1,'#55507a');px(s.x+k,s.y+15,1,1,'#55507a')}tx('+',s.x+5,s.y+10,'#55507a',6);continue}
+  px(s.x,s.y,14,16,'#3a3654');px(s.x,s.y,1,16,'#8a87a0');px(s.x+13,s.y,1,16,'#8a87a0');for(const r of[5,10,15])px(s.x,s.y+r,14,1,'#8a87a0');
+  const k=skuAt(a);g.textAlign='center';
+  if(k){const q=S.saldo[k.sku][a],n=Math.min(12,Math.ceil(q/10));for(let j=0;j<n;j++){const lv=Math.floor(j/4),c=j%4;px(s.x+1.5+c*3,s.y+2+lv*5,2,3,k.col)}
+   px(s.x-3,s.y+17,20,5,k.col);tx(k.sku.slice(0,12),s.x+7,s.y+21,'#1c1a2e',3);if(free(k.sku)<=0&&fr%40<20)px(s.x+6,s.y-5,2,4,'#ff4d4d')}
+  else tx('vazia',s.x+7,s.y+21,'#8a87a0',3);g.textAlign='left'}
+ if(da.length>8)tx('+'+(da.length-8)+' prateleiras',44,98,'#c9c5d8',3.5);
+ px(108,52,16,6,'#7a5230');px(108,52,16,1,'#a0703f');const sp=S.orders.filter(o=>o.st==='sep').length;for(let i=0;i<Math.min(sp,4);i++)px(109+i*4,48,3,4,'#c9a36b');
+ const ep=S.shipments.filter(e=>e.st==='prep').length;if(ep){px(126,42,10,8,'#c9a36b');px(126,45,10,1,'#8a6a3a');tx('FULL',125.5,40,'#ffe600',3.5)}
+ px(140,0,18,100,'#3b3b44');for(let y=fr%8-8;y<100;y+=8)px(148.5,y,1,4,'#d8d48a');
+ const t=V.truck;px(t.x-4,t.y,9,10,'#e8e4d8');px(t.x-4,t.y+10,9,5,'#3d6fd8');px(t.x-3,t.y+11,7,2,'#9fd3ff');
+ const v=V.van;px(v.x-4,v.y,9,13,'#f4f4f4');px(v.x-4,v.y+4,9,2,'#1aa38a');px(v.x-3,v.y+10,7,2,'#9fd3ff');
+ px(158,14,34,86,'#3a3654');px(158,14,34,8,'#ffe600');tx('FULL ML',162,20.5,'#2d3277',5);px(158,44,2,12,'#2e2b44');
+ const fl=S.listings.filter(l=>l.loc==='full'&&l.comp.length).slice(0,4);fl.forEach((l,i)=>{const y=26+i*14;px(162,y,28,12,'#4a4666');tx(l.id.replace(/^MLB/,'').slice(-4),163,y+4,'#c9c5d8',3.5);
+  const n=Math.min(fullQ(l),10);for(let j=0;j<n;j++){const x=163+(j%5)*5,yy=y+5+Math.floor(j/5)*3.5;l.comp.forEach((c,ci)=>px(x+ci*(4/l.comp.length),yy,Math.max(1,4/l.comp.length),3,col(c.sku)))}});
+ px(170,92,14,8,'#2d3277');
+ Object.values(A).sort((a,b)=>a.y-b.y).forEach(person);
+ fly=fly.filter(f=>{f.t+=0.02;const e=Math.min(1,f.t),x=f.x0+(f.x1-f.x0)*e,y=f.y0+(f.y1-f.y0)*e-Math.sin(e*Math.PI)*10;px(x,y,3,2,f.col);px(x,y+2,3,1,'#b9b29a');return e<1});
+ bub=bub.filter(b=>{b.t--;const[,y]=DOOR.ml;px(11,y-16,8,7,'#fff');px(13,y-9,2,2,'#fff');tx('?',13.5,y-10.5,'#fe2c55',6);return b.t>0})}
+function loop(){if(!S.work){Object.values(A).forEach(run);Object.values(V).forEach(run);for(const a of Object.values(A))if(a.alert)a.alert--}
+ if(view==='armazem'&&!S.work)draw();requestAnimationFrame(loop)}
+
+/* ---------- render ---------- */
+let view='armazem';
+const compTxt=l=>l.comp.map(c=>c.u+'× '+esc(c.sku)).join(' + ');
+const mlLink=l=>l&&l.link?`<a href="${esc(l.link)}" target="_blank" rel="noopener">${esc(l.id)}</a>`:esc(l?l.id:'');
+function renderHeader(){$('#clock').textContent=hm(S.T);$('#hScore').textContent=score();$('#hHealth').textContent=S.health;
+ const b=(id,n)=>{$(id).textContent=n||'';$(id).hidden=!n};b('#bdP',S.orders.filter(o=>o.st!=='env'&&o.st!=='cancelada').length);b('#bdQ',S.questions.filter(q=>!q.a&&!q.fechada).length);b('#bdA',S.listings.filter(l=>!l.comp.length&&l.status!=='closed').length)}
+function renderArmazem(){
+ $('#feed').innerHTML=S.feed.map(f=>`<li><time>${hm(f.T)}</time><span class="chip src">${esc(f.src)}</span><span>${esc(f.txt)}</span></li>`).join('')||'<li><span></span><span></span><span class="note">Nenhum evento ainda. Assim que o Mercado Livre avisar uma venda, pergunta ou anúncio novo, ele aparece aqui.</span></li>';
+ const sc=score();$('#aScore').textContent=sc;$('#aScoreM').style.width=sc+'%';const miss=SCORE.filter(s=>s.v()<1);$('#aScoreN').innerHTML=miss.length?'Falta: '+miss.map(s=>`<a href="#${s.go}">${esc(s.n.toLowerCase())}</a>`).join(', ')+'.':'Conta 100% configurada.';
+ $('#aHealth').textContent=S.health;$('#aHealthM').style.width=S.health+'%';
+ const eh=S.met.enviados_hoje||0,ah=S.met.atrasados_hoje||0;
+ $('#streaks').innerHTML=`<li class="${S.ruptToday?'':'done'}"><span class="st">${S.ruptToday?'!':'✓'}</span><b class="px">${S.streak} dia${S.streak===1?'':'s'} sem ruptura</b>${S.ruptToday?'<span class="lo" style="margin-left:auto">ruptura hoje</span>':''}</li><li><span class="st">${ah?'!':'✓'}</span>Envios no prazo hoje: ${eh-ah} de ${eh}</li>`;
+ const hoje=meiaNoite(),vh=S.orders.filter(o=>o.T>=hoje&&o.st!=='cancelada'),nfw=S.orders.filter(o=>o.st==='nf').length,vd=S.met.vendas_dia_sku||{};
+ const rr=S.skus.filter(s=>vd[s.sku]>0).map(s=>({s,d:Math.floor(Math.max(0,free(s.sku))/vd[s.sku])})).sort((a,b)=>a.d-b.d)[0];
+ $('#resumo').innerHTML=`Hoje até agora: <b>${new Set(vh.map(o=>o.id)).size}</b> venda${vh.length===1?'':'s'} no ML (${vh.filter(o=>o.full).length} no Full), <b>${nfw}</b> NF${nfw===1?'':'s'} esperando`+(rr?` e o <b>${esc(rr.s.nome)}</b> acaba em ${rr.d<=0?'<span class="z">menos de 1 dia</span>':'cerca de '+rr.d+' dia'+(rr.d>1?'s':'')} no ritmo dos últimos 30 dias.`:'.');
+ $('#missions').innerHTML=MIS.map(m=>`<li class="${m.ok()?'done':''}"><span class="st">${m.ok()?'✓':''}</span><span>${esc(m.n)}</span>${m.ok()?'':`<a href="#${m.go}">ir</a>`}</li>`).join('');
+ $('#ach').innerHTML=ACH.map(a=>`<div class="${S.ach.has(a.id)?'got':''}"><b>${esc(a.n)}</b>${esc(a.d)}</div>`).join('');
+ const nx=S.orders.filter(o=>o.st!=='env'&&o.st!=='cancelada'&&!o.full&&o.dl).sort((a,b)=>a.dl-b.dl)[0];
+ $('#workSum').innerHTML=`<div class="box"><h3>Modo só trabalho</h3><p class="note" style="margin:0">Animação e gamificação pausadas. Alertas e sincronização seguem ligados.</p></div><div class="box"><h3>Próximo a vencer</h3><p class="resumo">${nx?`<b>${esc(nx.id)}</b> · ${chip(nx.ch)} · limite ${dayLbl(nx.dl)} ${hm(nx.dl)}`:'Nenhum pedido aberto.'}</p></div><div class="box"><h3>Fila</h3><p class="resumo"><b>${S.orders.filter(open).length}</b> aguardando NF · <b>${S.orders.filter(o=>o.st==='sep').length}</b> em separação</p></div>`}
+const COLS=[['venda','Venda'],['nf','Aguardando NF'],['sep','Em separação'],['env','Enviado']];
+function orderCard(o){const l=L(o.lid),left=o.dl!=null?o.dl-S.T:null;let lim='';
+ if(o.full)lim='<p class="sub">Full: o Mercado Livre separa e envia</p>';
+ else if(o.st==='env')lim=`<p class="sub">Enviado ${quando(o.tShip)}${o.dl!=null?' · '+(o.tShip>o.dl?'<span class="lt">com atraso</span>':'no prazo'):''}</p>`;
+ else if(left==null)lim='<p class="sub">Sem limite de envio informado</p>';
+ else lim=`<p class="${left<0?'lt':left<=60?'soon':'sub'}">Limite ${dayLbl(o.dl)} ${hm(o.dl)} · ${left<0?'atrasado':'faltam '+dur(left)}</p>`;
+ const btn={venda:o.full?'':`<button class="sm" data-a="nf" data-o="${esc(o.id)}">Pedir NF</button>`,nf:`<button class="sm" data-a="sep" data-o="${esc(o.id)}">NF emitida, separar</button>`,sep:`<button class="sm" data-a="env" data-o="${esc(o.id)}">Despachar</button>`,env:''}[o.st]||'';
+ return`<div class="oc ${o.late&&o.st!=='env'?'late':''}"><div class="r"><b>${esc(o.id)}</b>${chip(o.ch)}${o.full?'<span class="chip full">Full</span>':''}</div><p>${o.qtd>1?o.qtd+'× ':''}${esc(l?l.tit:o.tit)}</p><p class="sub">${mlLink(l)||esc(o.lid)} · ${l&&l.comp.length?compTxt(l):'<span class="lo">sem composição</span>'} · venda ${quando(o.T)} · <a href="https://www.mercadolivre.com.br/vendas/${encodeURIComponent(o.id)}/detalhe" target="_blank" rel="noopener">ver no ML</a></p>${o.st==='sep'&&o.picks?.length?`<p class="sub">Pegar: ${o.picks.map(p=>p.q+'× '+esc(p.sku)+' em <b>'+esc(where(p.a))+'</b>').join(', ')}</p>`:''}${lim}${btn}</div>`}
+function renderPedidos(){const ds=[...new Map(S.orders.map(o=>[o.id+'|'+o.lid,o])).values()];
+ $('#kan').innerHTML=COLS.map(([st,n])=>{let os=ds.filter(o=>o.st===st);const tot=os.length;os=st==='env'?os.sort((a,b)=>(b.tShip||0)-(a.tShip||0)).slice(0,12):os.sort((a,b)=>(a.full?1e12:(a.dl??1e11))-(b.full?1e12:(b.dl??1e11)));
+ return`<div class="col"><h3>${n}<span class="badge" style="background:var(--ink);color:var(--bg)">${tot}</span></h3>${os.map(orderCard).join('')||'<p class="note">Vazio</p>'}</div>`}).join('')}
+const useChips=sku=>usedBy(sku).map(l=>`<span class="chip ${l.ch}" title="${esc(l.tit)}">${esc(l.id)}${l.loc==='full'?' Full':''}</span>`).join('')||'<span class="note" style="margin:0">nenhum anúncio</span>';
+function renderEstoque(){
+ $('#tSkus').innerHTML=S.skus.length?`<thead><tr><th>Produto</th><th>Prateleiras</th><th class="n">No depósito</th><th class="n">Reservado</th><th class="n">Livre</th><th class="n">No Full (em anúncios)</th><th>Usado nos anúncios</th></tr></thead><tbody>${S.skus.map(s=>{const tot=qtyIn(s.sku),r=reserved(s.sku),f=tot-r;
+  return`<tr><td><b class="px" style="border-left:6px solid ${s.col};padding-left:6px">${esc(s.sku)}</b><br><span class="note" style="margin:0">${esc(s.nome)}</span></td><td>${S.addrs.filter(a=>S.saldo[s.sku]?.[a]!==undefined).map(a=>esc(where(a))+': '+S.saldo[s.sku][a]).join('<br>')||'–'}</td><td class="n">${tot}</td><td class="n">${r||''}</td><td class="n ${f<=0?'z':f<6?'lo':''}">${f}</td><td class="n">${inFull(s.sku)||''}</td><td><div class="uses">${useChips(s.sku)}</div></td></tr>`}).join('')}</tbody>`:'<tbody><tr><td>Nenhum produto ainda. '+(S.deps.length?'Cadastre o primeiro abaixo.':'Crie um depósito em <a href="#configuracoes">Configurações</a> e depois cadastre os produtos aqui.')+'</td></tr></tbody>';
+ $('#tShelf').innerHTML=`<thead><tr><th>Depósito</th><th>Prateleira</th><th>Produto</th><th class="n">Unidades</th></tr></thead><tbody>${S.addrs.map(a=>{const k=skuAt(a);return`<tr><td>${esc(DEP(depOf(a))?.nome)}</td><td><b class="px">${esc(codeOf(a))}</b></td><td>${k?`<b style="border-left:6px solid ${k.col};padding-left:6px">${esc(k.sku)}</b> · ${esc(k.nome)}`:'<span class="note" style="margin:0">vazia</span>'}</td><td class="n">${k?S.saldo[k.sku][a]:''}</td></tr>`}).join('')}</tbody>`;
+ const f=$('#hSku').value,ms=S.moves.filter(m=>!f||m.sku===f).slice(0,30);
+ $('#tMov').innerHTML=`<thead><tr><th>Quando</th><th>Tipo</th><th>SKU</th><th>De</th><th>Para</th><th class="n">Qtd</th><th>Referência</th></tr></thead><tbody>${ms.map(m=>`<tr><td>${quando(m.T)}</td><td>${esc(m.tipo)}</td><td>${esc(m.sku)}</td><td>${esc(where(m.de))}</td><td>${esc(where(m.para))}</td><td class="n">${m.q}</td><td>${esc(m.ref)}</td></tr>`).join('')}</tbody>`}
+function breakdown(l){if(!l.comp.length)return'';if(l.loc==='full')return`${fullQ(l)} no Full (informado pelo ML)`;
+ return l.comp.map(c=>`${Math.max(0,free(c.sku))} ${esc(c.sku)} ÷ ${c.u} = ${Math.max(0,Math.floor(Math.max(0,free(c.sku))/c.u))}`).join('<br>')}
+function sugTxt(comp){return comp.length?comp.map(c=>`${c.u}× ${esc(c.sku)} <span class="note" style="margin:0">(${Math.max(0,free(c.sku))} livres)</span>`).join(' + '):'<span class="z">nenhum produto reconhecido</span>'}
+const CONF={alta:'confiança alta',media:'confira',baixa:'sem sugestão'};
+function noCanal(l){if(!S.conn.ml)return'<span class="lo">ML desconectado</span>';if(l.loc==='full')return(l.qml??'–')+' no Full';
+ if(l.err)return`<span class="z" title="${esc(l.err)}">recusado pelo ML</span>`;
+ if(!S.syncOn)return`${l.qml??'–'} no ML<br><span class="note" style="margin:0">ensaio: enviaria ${avail(l)}</span>`;
+ return l.sent!=null?l.sent+' às '+hm(l.sentT):'<span class="note" style="margin:0">enviando…</span>'}
+function renderAnuncios(){
+ const pend=S.listings.filter(l=>!l.comp.length&&l.status!=='closed');$('#impBox').hidden=!pend.length;$('#impH').textContent=`${pend.length} anúncio${pend.length>1?'s':''} sem composição: cadastre os itens que compõem`;
+ $('#impList').innerHTML=[...pend].sort((a,b)=>(b.novo-a.novo)||(b.T??0)-(a.T??0)).slice(0,60).map(l=>{const s=l.sug||[],v=s.length?Math.min(...s.map(c=>Math.floor(Math.max(0,free(c.sku))/c.u))):null;return`<div class="it"><div class="r">${chip(l.ch)}<b>${mlLink(l)}</b><span>${esc(l.tit)}</span>${l.loc==='full'?'<span class="chip full">Full</span>':''}<span class="conf ${l.conf||'baixa'}">${CONF[l.conf||'baixa']}</span>${l.skuMl?`<span class="note" style="margin:0">SKU no ML: ${esc(l.skuMl)}</span>`:''}<span class="note" style="margin:0 0 0 auto">${l.novo?'chegou '+quando(l.T)+' pelo aviso do ML':'importado'}</span></div>
+  <div>Sugestão: ${sugTxt(s)}${v!==null?` → disponível <b class="px">${v}</b>`:''}</div><div class="acts">${s.length?`<button class="sm" data-acc="${esc(l.id)}">Aceitar sugestão</button>`:''}<button class="ghost sm" data-ed="${esc(l.id)}">${s.length?'Ajustar':'Vincular manualmente'}</button><button class="ghost sm" data-np="${esc(l.id)}">Criar produto novo</button></div></div>`}).join('')+(pend.length>60?`<p class="note">E mais ${pend.length-60}.</p>`:'');
+ const im=S.impact;$('#impact').hidden=!(im&&im.mudancas&&im.mudancas.length);
+ if(im&&im.mudancas&&im.mudancas.length){$('#impact').innerHTML=`<h3 style="margin:0">Impacto da última movimentação</h3><p style="margin:6px 0 0">${esc(im.texto||'Movimentação')} às ${hm(min(im.quando))} recalculou ${im.mudancas.length} anúncio(s). ${S.syncOn?'O novo disponível já foi enviado ao Mercado Livre.':'Modo ensaio: nada foi enviado ao ML.'}</p><ul>${im.mudancas.map(c=>`<li>${chip('ml')} ${esc(c.chave)} <s>${c.antes}</s> → <b>${c.depois}</b></li>`).join('')}</ul>`}
+ const rows=[...S.listings].filter(l=>l.comp.length).sort((a,b)=>a.id.localeCompare(b.id));
+ $('#tList').innerHTML=rows.length?`<thead><tr><th>Anúncio</th><th>Origem</th><th>Composição</th><th>Conta</th><th class="n">Disponível</th><th>No Mercado Livre</th><th></th></tr></thead><tbody>${rows.map(l=>{const v=avail(l);
+  return`<tr><td><b>${mlLink(l)}</b>${l.status&&l.status!=='active'?` <span class="lo">${esc(l.status==='paused'?'pausado':l.status==='closed'?'finalizado':l.status)}</span>`:''}<br><span class="note" style="margin:0">${esc(l.tit)}</span></td><td>${l.loc==='full'?'<span class="chip full">Full ML</span>':'Depósito'}</td><td>${compTxt(l)}</td><td class="note">${breakdown(l)}</td><td class="n"><b class="px ${v===0?'z':v<=2?'lo':''}" style="font-size:20px">${v}</b></td><td>${noCanal(l)}</td><td><button class="ghost sm" data-ed="${esc(l.id)}">Editar</button></td></tr>`}).join('')}</tbody>`:'<tbody><tr><td>Nenhum anúncio com composição ainda. '+(S.listings.length?'Vincule os anúncios acima.':'Clique em “Importar anúncios do ML”.')+'</td></tr></tbody>';
+ const rk=S.listings.map(l=>({l,h:S.orders.filter(o=>o.lid===l.id&&o.T>=meiaNoite()&&o.st!=='cancelada').reduce((t,o)=>t+o.qtd,0),s:S.v7[l.id]||0})).filter(r=>r.s||r.h).sort((a,b)=>b.s-a.s||b.h-a.h).slice(0,15);
+ $('#tRank').innerHTML=rk.length?`<thead><tr><th>Anúncio</th><th class="n">Hoje</th><th class="n">7 dias</th></tr></thead><tbody>${rk.map(r=>`<tr><td>${chip(r.l.ch)} ${esc(r.l.id)}<br><span class="note" style="margin:0">${esc(r.l.tit)}</span></td><td class="n">${r.h}</td><td class="n">${r.s}</td></tr>`).join('')}</tbody>`:'<tbody><tr><td class="note">Sem vendas nos últimos 7 dias.</td></tr></tbody>';
+ preview()}
+const STN={prep:'Em preparação',transito:'A caminho do Full',recebido:'Recebido no Full'};
+function fullOpts(){const v=$('#fLid').value,ls=S.listings.filter(l=>l.loc==='full'&&l.comp.length);$('#fLid').innerHTML=ls.map(l=>`<option value="${esc(l.id)}">${esc(l.id)} · ${esc(l.tit)}</option>`).join('')||'<option value="">Nenhum anúncio Full com composição</option>';if(v&&ls.some(l=>l.id===v))$('#fLid').value=v}
+function renderFull(){fullOpts();const l=L($('#fLid').value),q=Math.max(0,parseInt($('#fQ').value)||0);
+ $('#tFullPrev').innerHTML=l?`<thead><tr><th>Produto</th><th class="n">Por anúncio</th><th class="n">Sai do depósito</th><th class="n">Livre hoje</th><th>De onde</th></tr></thead><tbody>${l.comp.map(c=>{const need=c.u*q,f=free(c.sku),r=pick([c],q);return`<tr><td>${esc(c.sku)}</td><td class="n">${c.u}</td><td class="n"><b>${need}</b></td><td class="n ${f<need?'z':''}">${f}</td><td>${r.err?'<span class="z">insuficiente</span>':r.picks.map(p=>p.q+' de '+esc(where(p.a))).join(', ')}</td></tr>`}).join('')}</tbody>`:'';
+ $('#tFullStock').innerHTML=`<thead><tr><th>Anúncio</th><th class="n">No Full</th><th class="n">A caminho</th></tr></thead><tbody>${S.listings.filter(l=>l.loc==='full').map(l=>`<tr><td>${chip(l.ch)} <b>${mlLink(l)}</b><br><span class="note" style="margin:0">${l.comp.length?compTxt(l):'sem composição'}</span></td><td class="n"><b class="px" style="font-size:18px">${fullQ(l)}</b></td><td class="n">${transit(l)||''}</td></tr>`).join('')}</tbody>`;
+ $('#tShip').innerHTML=`<thead><tr><th>Envio</th><th>Anúncio</th><th class="n">Qtd</th><th>Itens tirados do depósito</th><th>Status</th><th></th></tr></thead><tbody>${S.shipments.map(e=>`<tr><td><b class="px">${e.id}</b><br><span class="note" style="margin:0">criado ${quando(e.T)}</span></td><td>${chip(e.ch)} ${esc(e.lid)}</td><td class="n">${e.q}</td><td>${e.picks.map(p=>p.q+'× '+esc(p.sku)+' de '+esc(where(p.a))).join('<br>')}</td><td><span class="st-${e.st}">${STN[e.st]}</span>${e.tR?'<br><span class="note" style="margin:0">'+quando(e.tR)+'</span>':''}</td><td>${e.st==='prep'?`<button class="sm" data-dsp="${e.n}">Despachar</button>`:e.st==='transito'?`<button class="sm" data-rcv="${e.n}">Confirmar chegada</button>`:''}</td></tr>`).join('')}</tbody>`}
+function renderPerguntas(){const ae=document.activeElement;if(ae&&ae.closest&&ae.closest('#qList')&&ae.tagName==='TEXTAREA'){qDirty=true;return}
+ const f=$('#qF').value,qs=S.questions.filter(q=>f==='all'||(!q.a&&!q.fechada)).sort((a,b)=>(!!a.a-!!b.a)||b.T-a.T);
+ $('#qList').innerHTML=qs.length?qs.map(q=>{const l=LI(q.lid);return`<div class="box qc"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${chip(q.ch)}<b>${l?mlLink(l):esc(q.lid)}</b><span class="note" style="margin:0">${esc(l?.tit)} · ${quando(q.T)}</span></div>${l?.comp.length?`<p class="note" style="margin:0">Produtos do anúncio: ${compTxt(l)} · disponível ${avail(l)}</p>`:''}<q>${esc(q.q)}</q>${q.a?`<p class="ans">${q.via?'Respondida fora do app, '+esc(q.via)+', ':'Respondida pelo app '}${quando(q.aT)}: ${esc(q.a)}</p>`:q.fechada?'<p class="ans">Encerrada sem resposta</p>':`<label for="qa${esc(q.id)}">Resposta</label><textarea id="qa${esc(q.id)}" data-q="${esc(q.id)}" maxlength="2000">${esc(S.drafts[q.id]||'')}</textarea><button data-ans="${esc(q.id)}" style="justify-self:start">Responder no Mercado Livre</button>`}</div>`}).join(''):'<div class="box"><p class="resumo">Nenhuma pergunta sem resposta. Boa!</p></div>'}
+let qDirty=false;
+function renderConfig(){const c=S.mlcfg.conta;
+ $('#mkCards').innerHTML=`<div class="box"><h3>${chip('ml')} Mercado Livre</h3><p style="margin:0 0 8px">${S.conn.ml?'<span class="okc">Conectado</span>'+(c?' · conta '+esc(c.apelido):'')+' · pedidos, perguntas e anúncios por aviso (webhook)':'<span class="z">Desconectado</span> · a porta do armazém fica fechada'}</p>
+  <p class="note">${S.listings.length} anúncios no app${S.listings.filter(l=>!l.comp.length).length?' · '+S.listings.filter(l=>!l.comp.length).length+' esperando itens':''}. Logística: depósito próprio e Full, com estoque do Full separado por anúncio.</p>
+  <a class="btnlink" href="/integracoes">${S.conn.ml?'Reconectar ou desconectar':'Conectar'} na tela Integrações</a></div>
+  <div class="box"><h3>Envio do disponível</h3><p style="margin:0 0 8px">${S.syncOn?'<span class="okc">Ligado</span> · o app manda o disponível de cada anúncio ao Mercado Livre sempre que o estoque muda':'<span class="lo">Modo ensaio</span> · o app calcula, mas não muda nada no Mercado Livre'}</p>
+  <p class="note">Só anúncios do depósito próprio com composição cadastrada. Os do Full são do Mercado Livre.</p>
+  <div id="prevEnvio"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${S.syncOn?'<button class="ghost sm" id="bSyncOff">Desligar envio</button><button class="ghost sm" id="bEnviar">Enviar pendentes agora</button>':'<button class="ghost sm" id="bPrev">Ver o que seria enviado</button><button class="sm" id="bSyncOn">Ligar envio</button>'}</div></div>`;
+ $('#locs').innerHTML=S.deps.map(d=>`<p style="margin:10px 0 0"><b>${esc(d.nome)}</b> · ${esc(d.end)}</p><div class="addr">${S.addrs.filter(a=>depOf(a)===d.id).map(a=>`<span>${esc(codeOf(a))} · ${esc(skuAt(a)?.sku||'vazia')}</span>`).join('')||'<span>sem prateleiras</span>'}</div>`).join('')+`<p style="margin:10px 0 0"><b>Full Mercado Livre</b> · contado por anúncio</p><div class="addr">${S.listings.filter(l=>l.loc==='full').map(l=>`<span>${esc(l.id)}</span>`).join('')||'<span>nenhum anúncio Full</span>'}</div>`;
+ if(document.activeElement!==$('#cML'))$('#cML').value=S.cutoff.ml||'';
+ $('#scoreList').innerHTML=SCORE.map(s=>{const v=s.v();return`<li class="${v>=1?'done':''}"><span class="st">${v>=1?'✓':''}</span><span>${esc(s.n)} (${Math.round(s.p*v)}/${s.p})</span>${v<1?`<a href="#${s.go}">resolver</a>`:''}</li>`}).join('')}
+function fillSelects(){const so=S.skus.map(s=>`<option value="${esc(s.sku)}">${esc(s.sku)} · ${esc(s.nome)}</option>`).join('');
+ $$('.skusel').forEach(e=>{const v=e.value;e.innerHTML=so;if(v)e.value=v});const dop=S.deps.map(d=>`<option value="${d.id}">${esc(d.nome)}</option>`).join('');$$('.depsel').forEach(e=>{const v=e.value;e.innerHTML=dop;if(v)e.value=v});
+ if(S.deps.length>1&&$('#mFrom').value===$('#mTo').value)$('#mTo').value=S.deps[1].id;
+ const h=$('#hSku'),hv=h.value;h.innerHTML='<option value="">Todos</option>'+so;h.value=hv;refreshComp();renderDepBar()}
+function renderDepBar(){$('#depBar').innerHTML='<span class="lab">Depósito:</span>'+(S.deps.map(d=>`<button data-dep="${d.id}" class="${d.id===S.viewDep?'on':''}" aria-pressed="${d.id===S.viewDep}">${esc(d.nome)}</button>`).join('')||'<span class="lab">nenhum ainda · <a href="#configuracoes" style="color:#fff">criar</a></span>')}
+const R={armazem:renderArmazem,pedidos:renderPedidos,estoque:renderEstoque,anuncios:renderAnuncios,'envio-full':renderFull,perguntas:renderPerguntas,configuracoes:renderConfig};
+function render(){if(!S.pronto)return;renderHeader();R[view]();avisoTopo()}
+
+/* ---------- formulário de anúncio ---------- */
+let editing=null;
+function compRow(c={sku:S.skus[0]?.sku,u:1}){const d=document.createElement('div');d.className='comp';d.innerHTML=`<select aria-label="Produto">${S.skus.map(s=>`<option value="${esc(s.sku)}">${esc(s.sku)}</option>`).join('')}</select><input type="number" min="1" value="${c.u}" aria-label="Unidades por venda" inputmode="numeric"><button type="button" class="ghost sm" aria-label="Remover item">×</button>`;if(c.sku)d.querySelector('select').value=c.sku;$('#lComp').append(d)}
+function readComp(){const m={};$$('#lComp .comp').forEach(r=>{const s=r.querySelector('select').value,u=parseInt(r.querySelector('input').value)||0;if(s&&u>0)m[s]=(m[s]||0)+u});return Object.entries(m).map(([sku,u])=>({sku,u}))}
+function preview(){if(!editing){$('#lPrev').textContent='Clique em Editar, Ajustar ou Vincular num anúncio para mexer na composição.';return}const comp=readComp();if(!comp.length){$('#lPrev').textContent='Adicione ao menos um produto para calcular o disponível.';return}
+ if($('#lLoc').value==='full'){$('#lPrev').textContent='Anúncio Full: o disponível é o estoque Full que o Mercado Livre informa. Abasteça pela aba Envio Full.';return}
+ $('#lPrev').innerHTML=`Disponível calculado agora: <b class="px" style="font-size:18px">${avail({comp,loc:'dep'})}</b> (${comp.map(c=>`${Math.max(0,free(c.sku))} ${esc(c.sku)} ÷ ${c.u} = ${Math.max(0,Math.floor(Math.max(0,free(c.sku))/c.u))}`).join(' · ')})`}
+function newForm(){npShow(false);editing=null;$('#flT').textContent='Escolha um anúncio para editar';$('#lId').value='';$('#lTit').value='';$('#lComp').innerHTML='';$('#lMsg').textContent='';preview()}
+function editForm(id){npShow(false);const l=L(id);if(!l)return;editing=id;$('#flT').textContent=(l.comp.length?'Editar ':'Vincular ')+id;$('#lLoc').value=l.loc;$('#lId').value=l.id;$('#lTit').value=l.tit;$('#lComp').innerHTML='';
+ const c=l.comp.length?l.comp:(l.sug?.length?l.sug:(S.skus.length?[{sku:S.skus[0].sku,u:1}]:[]));c.forEach(compRow);$('#lMsg').textContent=l.comp.length?'':l.sug?.length?'Sugestão carregada. Confira e salve.':S.skus.length?'Nenhum produto reconhecido. Escolha os produtos ou crie um novo aqui.':'Ainda não há produtos. Crie o primeiro aqui mesmo.';$('#lMsg').className='msg';preview();$('#fList').scrollIntoView({behavior:'smooth',block:'start'})}
+function refreshComp(){$$('#lComp select').forEach(e=>{const v=e.value;e.innerHTML=S.skus.map(s=>`<option value="${esc(s.sku)}">${esc(s.sku)}</option>`).join('');e.value=v})}
+const skuFrom=t=>norm(t).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(w=>w.length>2&&!['kit','com','para','unidades','und'].includes(w)).slice(0,2).join('-').toUpperCase().slice(0,30);
+function npShow(on,tit,sku){$('#np').hidden=!on;$('#npOpen').setAttribute('aria-expanded',on);$('#npMsg').textContent='';if(on){if(tit!==undefined){$('#npNome').value=tit;$('#npSku').value=sku||skuFrom(tit)}$('#npSku').focus()}}
+
+/* ---------- ligações ---------- */
+function go(){const h=location.hash.slice(1);view=R[h]?h:'armazem';$$('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+view));$$('#tabs a').forEach(a=>{if(a.getAttribute('href')==='#'+view)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});render()}
+addEventListener('hashchange',go);
+const msg=(id,t,ok)=>{const e=$(id);e.textContent=t;e.className='msg '+(ok?'s':'e')};
+const int=v=>parseInt(v)||0;
+$('#bSync').onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='Buscando…';await acao(()=>api('/api/estoque/buscar-novidades',{}),null);b.disabled=false;b.textContent='Buscar novidades no ML'};
+$('#bImp').onclick=async e=>{const b=e.currentTarget;b.disabled=true;b.textContent='Importando… pode levar um minuto';const r=await acao(()=>api('/api/estoque/anuncios/importar',{}),null);b.disabled=false;b.textContent='Importar anúncios do ML';
+ if(r)toast(`${r.anuncios} anúncio(s) no ML, ${r.novos} novo(s) no app. ${r.pedidos_abertos} pedido(s) em aberto e ${r.perguntas} pergunta(s) sem resposta trazidos.`)};
+$('#bSom').onclick=e=>{S.sound=!S.sound;e.currentTarget.textContent=S.sound?'Som ligado':'Som desligado';e.currentTarget.setAttribute('aria-pressed',S.sound);if(S.sound)beep('moeda')};
+$('#work').onchange=e=>{S.work=e.target.checked;document.body.classList.toggle('work',S.work);if(S.work)resetScene();try{localStorage.setItem('ep-work',S.work?'1':'')}catch(_){}render()};
+$('#kan').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;b.disabled=true;acao(()=>api('/api/estoque/pedidos/etapa',{id:b.dataset.o,etapa:b.dataset.a}),null)};
+$('#fProd').onsubmit=e=>{e.preventDefault();if(!S.deps.length)return msg('#pMsg','Crie um depósito em Configurações primeiro');
+ acao(()=>api('/api/estoque/produtos',{sku:$('#pSku').value,nome:$('#pNome').value,deposito_id:int($('#pDep').value),qtd:Math.max(0,int($('#pQ').value))}),r=>{$('#pSku').value='';$('#pNome').value='';return`${r.sku} ganhou a prateleira ${r.deposito} · ${r.codigo}. Agora vincule aos anúncios que usam esse produto`},'#pMsg')};
+$('#fEnt').onsubmit=e=>{e.preventDefault();const q=int($('#eQ').value);if(!(q>0))return msg('#eMsg','Informe uma quantidade maior que zero');const sku=$('#eSku').value;if(!sku)return msg('#eMsg','Cadastre um produto primeiro');
+ acao(()=>api('/api/estoque/entrada',{sku,deposito_id:int($('#eDep').value),qtd:q}),r=>`+${q} ${sku} em ${r.deposito} · ${r.codigo}`,'#eMsg')};
+$('#fMov').onsubmit=e=>{e.preventDefault();const q=int($('#mQ').value),de=$('#mFrom').value,para=$('#mTo').value;if(!(q>0))return msg('#mMsg','Informe uma quantidade maior que zero');if(de===para)return msg('#mMsg','Escolha depósitos diferentes');
+ acao(()=>api('/api/estoque/transferencia',{sku:$('#mSku').value,de:int(de),para:int(para),qtd:q}),`${q} unidades transferidas de ${DEP(de)?.nome} para ${DEP(para)?.nome}`,'#mMsg')};
+$('#fAdj').onsubmit=e=>{e.preventDefault();const q=Math.max(0,int($('#jQ').value)),sku=$('#jSku').value;if(!sku)return msg('#jMsg','Cadastre um produto primeiro');
+ acao(()=>api('/api/estoque/ajuste',{sku,deposito_id:int($('#jDep').value),saldo:q}),r=>r.dif?`Saldo de ${sku} acertado (${r.dif>0?'+':''}${r.dif})`:'O saldo já estava certo','#jMsg')};
+$('#npOpen').onclick=()=>{const l=L(editing);npShow($('#np').hidden,$('#npNome').value?undefined:(l?l.tit:''),l?.skuMl)};$('#npCancel').onclick=()=>npShow(false);
+$('#npSave').onclick=async()=>{if(!S.deps.length)return msg('#npMsg','Crie um depósito em Configurações primeiro');const u=Math.max(1,int($('#npU').value));
+ try{const r=await api('/api/estoque/produtos',{sku:$('#npSku').value,nome:$('#npNome').value,deposito_id:int($('#npDep').value),qtd:Math.max(0,int($('#npQ').value))});
+  await tick();compRow({sku:r.sku,u});preview();$('#npSku').value='';$('#npNome').value='';$('#npQ').value=0;$('#npU').value=1;npShow(false);msg('#lMsg',`${r.sku} criado em ${r.deposito} · ${r.codigo} e adicionado à composição. Confira e salve`,1)}
+ catch(e){msg('#npMsg',e.message)}};
+$('#hSku').onchange=renderEstoque;
+$('#v-anuncios').addEventListener('click',e=>{const ed=e.target.closest('[data-ed]');if(ed)return editForm(ed.dataset.ed);const np=e.target.closest('[data-np]');if(np){const l=L(np.dataset.np);editForm(l.id);if(!l.sug?.length){$('#lComp').innerHTML='';$('#lMsg').textContent=''}preview();return npShow(true,l.tit,l.skuMl)}
+ const ac=e.target.closest('[data-acc]');if(ac){const l=L(ac.dataset.acc);ac.disabled=true;acao(()=>api('/api/estoque/anuncios/vincular',{chave:l.id,comp:l.sug}),null)}});
+$('#impAll').onclick=()=>acao(()=>api('/api/estoque/anuncios/aceitar-sugestoes',{}),null).then(r=>r&&toast(r.vinculados?r.vinculados+' anúncio(s) vinculados':'Nenhuma sugestão de confiança alta pendente'));
+$('#lLoc').onchange=preview;$('#lComp').oninput=preview;
+$('#lComp').onclick=e=>{if(e.target.closest('button')){e.target.closest('.comp').remove();preview()}};
+$('#lAdd').onclick=()=>{if(!S.skus.length)return msg('#lMsg','Ainda não há produtos. Use “Criar produto novo aqui”.');compRow();preview()};$('#lNew').onclick=newForm;
+$('#fList').onsubmit=e=>{e.preventDefault();if(!editing)return msg('#lMsg','Escolha um anúncio na lista acima');const comp=readComp();if(!comp.length)return msg('#lMsg','A composição precisa de ao menos um produto');const id=editing;
+ acao(()=>api('/api/estoque/anuncios/vincular',{chave:id,comp,origem:$('#lLoc').value}),()=>{const t=`${id} salvo`;newForm();return t},'#lMsg')};
+$('#fLid').onchange=renderFull;$('#fQ').oninput=renderFull;
+$('#fFull').onsubmit=e=>{e.preventDefault();const lid=$('#fLid').value,q=int($('#fQ').value);if(!lid)return msg('#fMsg','Escolha um anúncio Full');if(!(q>0))return msg('#fMsg','Informe uma quantidade maior que zero');
+ acao(()=>api('/api/estoque/full/envios',{chave:lid,qtd:q}),r=>`Envio ENV-${r.id} criado: ${q}× ${lid}. Os itens já saíram do depósito`,'#fMsg')};
+$('#tShip').onclick=e=>{const d=e.target.closest('[data-dsp]'),r=e.target.closest('[data-rcv]');if(d)acao(()=>api(`/api/estoque/full/envios/${d.dataset.dsp}/status`,{status:'transito'}),null);if(r)acao(()=>api(`/api/estoque/full/envios/${r.dataset.rcv}/status`,{status:'recebido'}),null)};
+$('#qF').onchange=renderPerguntas;
+$('#qList').oninput=e=>{if(e.target.dataset.q)S.drafts[e.target.dataset.q]=e.target.value};
+$('#qList').addEventListener('focusout',()=>setTimeout(()=>{if(qDirty&&view==='perguntas'){qDirty=false;renderPerguntas()}},150));
+$('#qList').onclick=e=>{const b=e.target.closest('[data-ans]');if(!b)return;const id=b.dataset.ans,t=(S.drafts[id]||'').trim();if(!t){toast('Escreva a resposta antes de enviar');return}
+ b.disabled=true;b.blur();acao(()=>api(`/api/estoque/perguntas/${encodeURIComponent(id)}/responder`,{texto:t}),null).then(r=>{if(r)delete S.drafts[id];else b.disabled=false;renderPerguntas()})};
+$('#mkCards').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.id==='bSyncOn'&&!b.dataset.ok){b.dataset.ok='1';$('#bPrev')?.click();b.textContent='Confirmar: ligar e enviar ao ML';toast('Confira a lista do que será enviado e clique de novo para ligar');return}
+ if(b.id==='bPrev'){b.disabled=true;try{const p=await api('/api/estoque/previa-envio');$('#prevEnvio').innerHTML=p.length?`<div class="tw"><table><thead><tr><th>Anúncio</th><th class="n">No ML hoje</th><th class="n">Vai enviar</th></tr></thead><tbody>${p.map(x=>`<tr><td>${esc(x.chave)}<br><span class="note" style="margin:0">${esc(x.titulo)}</span></td><td class="n">${x.no_ml??'–'}</td><td class="n"><b class="${x.vai_enviar===0?'z':''}">${x.vai_enviar}</b></td></tr>`).join('')}</tbody></table></div><p class="note">Anúncios com 0 ficam pausados por falta de estoque no ML até voltar a ter saldo.</p>`:'<p class="note">Nada a enviar: nenhum anúncio do depósito com composição cadastrada.</p>'}catch(x){toast(x.message)}b.disabled=false}
+ if(b.id==='bSyncOn'){b.disabled=true;const r=await acao(()=>api('/api/estoque/config',{sync_ativo:true}),null);if(r&&r.sync)toast(`Envio ligado: ${r.sync.enviados||0} anúncio(s) atualizados no ML${r.sync.erros?.length?', '+r.sync.erros.length+' com erro':''}${r.sync.faltam?'. Faltam '+r.sync.faltam+': clique em Enviar pendentes':''}`)}
+ if(b.id==='bSyncOff'){b.disabled=true;await acao(()=>api('/api/estoque/config',{sync_ativo:false}),null)}
+ if(b.id==='bEnviar'){b.disabled=true;const r=await acao(()=>api('/api/estoque/enviar',{}),null);if(r)toast(`${r.enviados||0} enviado(s)${r.erros?.length?', '+r.erros.length+' com erro':''}${r.faltam?', faltam '+r.faltam:''}`)}};
+$('#fDep').onsubmit=e=>{e.preventDefault();const nome=$('#dNome').value.trim(),end=$('#dEnd').value.trim();if(!nome)return msg('#aMsg','Dê um nome ao depósito');if(!end)return msg('#aMsg','Informe o endereço físico');
+ acao(()=>api('/api/estoque/depositos',{nome,endereco:end}),r=>{$('#dNome').value='';$('#dEnd').value='';return r.nome+' criado. Cadastre produtos ou transfira para ele ganhar prateleiras'},'#aMsg')};
+$('#depBar').onclick=e=>{const b=e.target.closest('[data-dep]');if(!b)return;S.viewDep=b.dataset.dep;resetScene();renderDepBar()};
+$('#cML').onchange=e=>acao(()=>api('/api/estoque/config',{corte_ml:e.target.value||''}),null);
+const SN=[['venda','Nova venda'],['pergunta','Pergunta nova'],['nf','NF pendente'],['limite','Limite de envio chegando'],['baixo','Estoque baixo ou ruptura']];
+$('#sRows').innerHTML=SN.map(([k,n])=>`<div class="srow"><input type="checkbox" id="s_${k}" ${S.snd[k].on?'checked':''}><label for="s_${k}" style="margin:0;color:inherit">${n}</label><select data-st="${k}" aria-label="Som para ${n}">${['moeda','sino','bip','alarme'].map(t=>`<option ${S.snd[k].t===t?'selected':''}>${t}</option>`).join('')}</select><button class="ghost sm" data-test="${k}">Testar</button></div>`).join('');
+$('#sRows').onchange=e=>{const k=e.target.id?.slice(2);if(e.target.type==='checkbox')S.snd[k].on=e.target.checked;if(e.target.dataset.st)S.snd[e.target.dataset.st].t=e.target.value;try{localStorage.setItem('ep-snd',JSON.stringify(S.snd))}catch(_){}render()};
+$('#sRows').onclick=e=>{const b=e.target.closest('[data-test]');if(!b)return;const was=S.sound;S.sound=true;beep(S.snd[b.dataset.test].t);S.sound=was};
+const ro=new ResizeObserver(()=>document.documentElement.style.setProperty('--toph',$('#top').offsetHeight+'px'));ro.observe($('#top'));
+try{if(localStorage.getItem('ep-work')){S.work=true;$('#work').checked=true;document.body.classList.add('work')}}catch(_){}
+
+/* coleta chegando: aviso 30 min antes do limite dos pedidos ainda não enviados */
+function checarLimites(){for(const o of S.orders){if(o.full||o.st==='env'||o.st==='cancelada'||o.dl==null)continue;const left=o.dl-S.T;
+ if(left<=30&&left>0&&!S.avisados.has(o.id)){S.avisados.add(o.id);const n=S.orders.filter(x=>!x.full&&x.st!=='env'&&x.st!=='cancelada'&&x.dl!=null&&x.dl-S.T<=30&&x.dl>S.T).length;aviso('limite',`Limite de envio em ${left} min e ${n} pedido(s) não enviados`,{})}}}
+
+newForm();
+carregar().then(()=>{go();requestAnimationFrame(loop)}).catch(e=>{$('#avisoTopo').hidden=false;$('#avisoTopo').textContent=e.message});
+setInterval(()=>{S.T=nowMin();if(S.pronto){renderHeader();checarLimites()}},20000);
+setInterval(()=>{if(!document.hidden)tick()},15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+}
+</script>
+</body></html>

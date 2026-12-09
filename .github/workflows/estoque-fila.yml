@@ -1,0 +1,26 @@
+# Estoque Pixel: de 10 em 10 minutos (07h às 23h de Brasília) pede ao servidor para processar os avisos do
+# Mercado Livre que estiverem na fila. É uma rede de segurança: normalmente o próprio aviso já acorda o servidor.
+# Precisa dos Secrets do repositório: FILA_SEGREDO (o mesmo do Render) e, se o servidor mudar de endereço,
+# a variável ESTOQUE_API_URL (Settings → Secrets and variables → Actions → Variables).
+name: Estoque Pixel - processar avisos do ML
+
+on:
+  schedule:
+    - cron: "*/10 10-23,0-2 * * *"   # 07:00 às 23:59 em Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fila:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Processar a fila
+        env:
+          FILA_SEGREDO: ${{ secrets.FILA_SEGREDO }}
+          API: ${{ vars.ESTOQUE_API_URL || 'https://duo-painel-api.onrender.com' }}
+        run: |
+          if [ -z "$FILA_SEGREDO" ]; then echo "FILA_SEGREDO não configurado; nada a fazer."; exit 0; fi
+          curl -sS --max-time 120 --retry 2 --retry-delay 20 -X POST -H "X-Fila-Segredo: $FILA_SEGREDO" "$API/api/estoque/fila"

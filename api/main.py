@@ -73,7 +73,9 @@ def _url():
 
 @app.on_event("startup")
 def _preparar_banco():
-    core.conectar(url=_url(), path=os.environ.get("SQLITE_PATH"))  # cria/atualiza as tabelas uma vez
+    conn = core.conectar(url=_url(), path=os.environ.get("SQLITE_PATH"))  # cria/atualiza as tabelas uma vez
+    import estoque
+    estoque.garantir(conn)
 
 
 # ------------------------------------------------------------------ login
@@ -544,3 +546,9 @@ def rota_ml_desconectar(u=Depends(usuario), conn=Depends(banco)):
     import ml_api
     ml_api.desconectar(conn)
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ Estoque Pixel (/api/estoque/...)
+import rotas_estoque  # noqa: E402
+
+rotas_estoque.montar(app, usuario, banco, _cfg_ml)
