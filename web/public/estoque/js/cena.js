@@ -816,6 +816,10 @@ function ajustarAltura() {
     arm3.style.removeProperty("--ladomax");
     return;
   }
+  if (!st.offsetHeight) {
+    arm3.style.setProperty("--ladomax", Math.round(innerHeight * 0.6) + "px"); // campo fechado: as abas dos lados rolam sozinhas
+    return;
+  }
   const fig = cv.parentElement,
     topo = st.getBoundingClientRect().top + scrollY,
     resto = st.offsetHeight - fig.offsetHeight,
