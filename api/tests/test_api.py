@@ -394,6 +394,17 @@ def test_classificar_com_dados_do_ml():
     depois = {"pedido": {"status": "cancelled", "cancel": {"requested_by": "buyer"}}, "envio": {"status": "delivered"}}
     assert core.classificar(depois)[0] == "Devolvida pelo cliente"
     assert core.classificar({"erro": "não encontrada"}, "Devolução finalizada") == ("Devolvida pelo cliente", None)
+    # textos em inglês do ML
+    def canc(desc, quem="buyer"):
+        return {"pedido": {"status": "cancelled", "cancel": {"requested_by": quem, "description": desc}},
+                "envio": {"status": "cancelled"}}
+    assert core.classificar(canc("There is a mediation with status cancel_purchase")) == \
+        ("Cancelada antes da entrega", "Cancelada pelo comprador: o comprador pediu o cancelamento")
+    assert core.classificar(canc("There is a feedback from seller with the reason buyer_regrets", "seller")) == \
+        ("Cancelada antes da entrega", "Cancelada por você: o comprador se arrependeu")
+    assert core.classificar(canc("Purchases has splitted the pack", None))[1] == "Cancelada: o Mercado Livre dividiu o pacote"
+    assert core.classificar(canc("A fraud tag cancel the order", None))[1] == "Cancelada: suspeita de fraude"
+    assert core.classificar(canc("The shipment was not delivered", None)) == ("Problema na entrega", "Cancelada: envio não entregue")
 
 
 class _ClienteFalso:

@@ -529,6 +529,33 @@ DEVOLUCAO_STATUS = {"opened": "aberta", "shipped": "a caminho de volta", "delive
                     "failed": "falhou", "expired": "expirada", "pending": "pendente", "label_generated": "etiqueta gerada"}
 
 
+_DESC_ENTREGA = ("shipment was not delivered", "not delivered", "shipping", "lost", "returned to sender")
+# o ML manda o motivo do cancelamento em inglês; as frases que aparecem, em português
+_TRADUCOES = [
+    ("cancel_purchase", "o comprador pediu o cancelamento"),
+    ("splitted the pack", "o Mercado Livre dividiu o pacote"),
+    ("split the pack", "o Mercado Livre dividiu o pacote"),
+    ("fraud", "suspeita de fraude"),
+    ("buyer_regrets", "o comprador se arrependeu"),
+    ("out_of_stock", "sem estoque"),
+    ("no_stock", "sem estoque"),
+    ("buyer_didnt_pay", "o comprador não pagou"),
+    ("payment", "pagamento não aprovado"),
+    ("expired", "prazo expirou"),
+    ("unpaid", "o comprador não pagou"),
+]
+
+
+def traduzir_cancelamento(desc):
+    """Texto do cancel_detail do ML (em inglês) em português; o que não for conhecido fica como veio."""
+    t = str(desc or "").strip()
+    baixo = t.lower()
+    for trecho, pt in _TRADUCOES:
+        if trecho in baixo:
+            return pt
+    return t
+
+
 def _nome_motivo(c):
     return (c.get("motivo_nome") or c.get("motivo_detalhe") or "").strip()
 
@@ -564,15 +591,16 @@ def classificar(fatos, texto=None):
         return ENTREGA, f"Envio {ENVIO_PROBLEMA[sub]}"
     if envio.get("status") == "not_delivered":
         return ENTREGA, "Envio não entregue"
-    if str(canc.get("group") or "").lower() == "shipping":
-        return ENTREGA, "Cancelada por problema no envio" + (f": {canc['description']}" if canc.get("description") else "")
+    desc = str(canc.get("description") or "").strip()
+    if str(canc.get("group") or "").lower() == "shipping" or any(x in desc.lower() for x in _DESC_ENTREGA):
+        return ENTREGA, "Cancelada: envio não entregue"
     if ped.get("status") == "cancelled" or canc:
         if envio.get("status") == "delivered":
             return DEVOLVIDA, "Cancelada depois da entrega"
         quem = {"buyer": "pelo comprador", "seller": "por você", "fraud": "por prevenção a fraude",
                 "mediator": "pela mediação do ML"}.get(str(canc.get("requested_by") or "").lower(), "")
-        desc = str(canc.get("description") or "").strip()
-        return ANTES, " ".join(x for x in ("Cancelada", quem) if x) + (f": {desc}" if desc else "")
+        motivo = traduzir_cancelamento(desc)
+        return ANTES, " ".join(x for x in ("Cancelada", quem) if x) + (f": {motivo}" if motivo else "")
     if any(c.get("tipo") == "cancel_purchase" for c in recl):
         return ANTES, "Cancelada pelo comprador"
     if recl:
@@ -592,8 +620,8 @@ def salvar_motivo_ml(conn, venda, categoria, detalhe, fatos, aberto=False):
 
 
 def motivos_ml(conn):
-    """Detalhes já consultados no ML: DataFrame com venda, categoria, detalhe, aberto, atualizado_em."""
-    return conn.df("SELECT venda, categoria, detalhe, aberto, atualizado_em FROM motivos_ml WHERE conta_id=?",
+    """Detalhes já consultados no ML: DataFrame com venda, categoria, detalhe, fatos (JSON), aberto, atualizado_em."""
+    return conn.df("SELECT venda, categoria, detalhe, fatos, aberto, atualizado_em FROM motivos_ml WHERE conta_id=?",
                    (conn.conta,))
 
 

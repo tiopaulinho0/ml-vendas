@@ -6,6 +6,7 @@ do FastAPI, então dá para testar com pandas puro.
 
 Separado por conta: a conexão (conn.conta) já filtra tudo pela conta de quem fez login.
 """
+import json
 import math
 import os
 import sys
@@ -450,7 +451,12 @@ def canceladas(conn, inicio, fim, busca=None, conta=1, categoria=None, motivo=No
             original = (r.get("estado") or "").strip() or "Motivo não informado"
         info = ml.get(str(r["venda"]))
         if info is not None:
-            cat, mot = info.categoria, (info.detalhe or original)
+            # reclassifica pelos dados guardados: melhorias nas regras valem sem consultar o ML de novo
+            try:
+                cat, det = core.classificar(json.loads(info.fatos or "{}"), f"{original} {r.get('estado') or ''}")
+            except (TypeError, ValueError):
+                cat, det = info.categoria, info.detalhe
+            mot = det or original
         else:
             cat, mot = core.classificar_texto(f"{original} {r.get('estado') or ''}"), original
         linhas.append({
