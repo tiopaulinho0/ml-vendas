@@ -394,6 +394,23 @@ def test_prazo_vem_do_sla_e_in_hub_e_enviado(conn):
     assert ep._uma(conn, "SELECT etapa FROM ep_pedidos WHERE id='21'")["etapa"] == "env"
 
 
+def test_data_real_de_despacho_corrige_atraso(conn):
+    _base(conn)
+    # o app marcou atraso com um prazo errado; o ML diz que saiu antes do prazo certo
+    _pedido(22, "MLB1", ship={"status": "ready_to_ship", "substatus": "in_hub", "logistic": {"type": "xd_drop_off"},
+                              "substatus_history": [{"date": "2030-01-08T10:00:00.000-03:00", "substatus": "in_hub",
+                                                     "status": "ready_to_ship"}]})
+    _MLFalso.dados["/shipments/7022/sla"] = {"status": "on_time", "expected_date": "2030-01-08T13:00:00-03:00"}
+    mle.processar_pedido(conn, CFG, 22)
+    o = ep._uma(conn, "SELECT etapa, enviado_em, limite_em, atrasado FROM ep_pedidos WHERE id='22'")
+    assert o == {"etapa": "env", "enviado_em": "2030-01-08T13:00:00Z", "limite_em": "2030-01-08T16:00:00Z", "atrasado": 0}
+    conn.execute("UPDATE ep_pedidos SET atrasado=1, enviado_em='2030-01-09T10:00:00Z' WHERE id='22'")
+    conn.commit()
+    assert mle.revisar_abertos(conn, CFG) == 1
+    assert ep._uma(conn, "SELECT atrasado, enviado_em FROM ep_pedidos WHERE id='22'") == {
+        "atrasado": 0, "enviado_em": "2030-01-08T13:00:00Z"}
+
+
 def test_perguntas(conn):
     _base(conn)
     _MLFalso.dados["/questions/11"] = {"id": 11, "item_id": "MLB1", "text": "Vai no micro-ondas?", "status": "UNANSWERED",
