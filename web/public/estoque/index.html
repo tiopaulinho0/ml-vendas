@@ -24,6 +24,13 @@
 <main>
 <section class="view" id="v-armazem">
   <div class="arm3" id="arm3">
+    <div class="stage">
+    <div class="bar" id="depBar" style="margin:0 0 10px"></div>
+    <div class="fig"><canvas id="cv" width="768" height="400" aria-label="Armazém em pixel art do depósito escolhido: porta do Mercado Livre à esquerda, mesa de NF, um corredor de prateleiras por letra de endereço com caixas conforme o saldo, mesa de expedição, rua com van e caminhão e galpão Full do Mercado Livre à direita"></canvas>
+      <div class="armzoom" id="armZoom"><button data-z="1" aria-label="Aproximar">+</button><button data-z="-1" aria-label="Afastar">−</button><button data-z="fit" aria-label="Ver o galpão inteiro">⤢</button></div>
+      <div class="armtip" id="armTip" role="tooltip" hidden></div>
+      <div class="armpainel" id="armPainel" role="dialog" aria-label="Mexer na prateleira" hidden></div>
+      <div class="armaviso" id="armAviso" role="status" aria-live="polite" hidden></div>
     <aside class="lado esq" id="ladoEsq" aria-label="Score e eventos">
       <div class="aba" data-aba="score">
         <button type="button" class="abah" aria-expanded="false" aria-controls="abaScore"><span>Score da conta</span><b id="abaScoreV"></b></button>
@@ -38,13 +45,16 @@
         <div class="abac" id="abaEventos" hidden><ul class="feed" id="feed"></ul></div>
       </div>
     </aside>
-    <div class="stage">
-    <div class="bar" id="depBar" style="margin:0 0 10px"></div>
-    <div class="fig"><canvas id="cv" width="768" height="400" aria-label="Armazém em pixel art do depósito escolhido: porta do Mercado Livre à esquerda, mesa de NF, um corredor de prateleiras por letra de endereço com caixas conforme o saldo, mesa de expedição, rua com van e caminhão e galpão Full do Mercado Livre à direita"></canvas>
-      <div class="armzoom" id="armZoom"><button data-z="1" aria-label="Aproximar">+</button><button data-z="-1" aria-label="Afastar">−</button><button data-z="fit" aria-label="Ver o galpão inteiro">⤢</button></div>
-      <div class="armtip" id="armTip" role="tooltip" hidden></div>
-      <div class="armpainel" id="armPainel" role="dialog" aria-label="Mexer na prateleira" hidden></div>
-      <div class="armaviso" id="armAviso" role="status" aria-live="polite" hidden></div>
+    <aside class="lado dir" id="ladoDir" aria-label="Resumo do dia">
+      <div class="aba" data-aba="resumo">
+        <button type="button" class="abah" aria-expanded="false" aria-controls="abaResumo"><span>Resumo do dia</span><b id="abaResV"></b></button>
+        <div class="abac" id="abaResumo" hidden>
+          <p class="resumo" id="resumo"></p>
+          <h3>Missões do gerente</h3><ul class="check" id="missions"></ul>
+          <h3>Conquistas</h3><div class="plaq" id="ach"></div>
+        </div>
+      </div>
+    </aside>
       <span class="armlive" id="armLive" title="Os bonequinhos só se mexem com avisos reais do Mercado Livre ou quando você mexe no estoque"><i aria-hidden="true"></i>LIVE</span></div>
     <div class="armedit" id="armEdit" hidden>
       <p class="lab">Organizando: arraste um corredor pela barra amarela de cima (as prateleiras vão junto), arraste as mesas e clique num corredor para dar apelido. Solte um corredor em cima de outro para os dois trocarem de lugar. Arraste uma prateleira para outro corredor (ou para a área tracejada, que vira um corredor novo) ou solte em cima de outra para trocar as duas: o endereço muda na hora e o saldo continua o mesmo.</p>
@@ -57,16 +67,6 @@
     </div>
     <div class="bar"><button id="bSync">Buscar novidades no ML</button><button id="bOrg" type="button">Organizar depósito</button><span class="lab" id="lbStatus"></span></div>
   </div>
-    <aside class="lado dir" id="ladoDir" aria-label="Resumo do dia">
-      <div class="aba" data-aba="resumo">
-        <button type="button" class="abah" aria-expanded="false" aria-controls="abaResumo"><span>Resumo do dia</span><b id="abaResV"></b></button>
-        <div class="abac" id="abaResumo" hidden>
-          <p class="resumo" id="resumo"></p>
-          <h3>Missões do gerente</h3><ul class="check" id="missions"></ul>
-          <h3>Conquistas</h3><div class="plaq" id="ach"></div>
-        </div>
-      </div>
-    </aside>
   </div>
   <div class="grid worksum" id="workSum"></div>
 </section>

@@ -1245,23 +1245,32 @@ td a {
   color: inherit;
 }
 
-/* Aba Armazém: o campo no meio, abas minimizadas dos lados */
+/* Aba Armazém: o campo sempre grande, ocupando a largura toda; as abas flutuam por cima dele */
 main:has(#v-armazem.on) {
   padding-bottom: 14px;
 }
 .arm3 {
-  display: grid;
-  grid-template-columns: 232px minmax(0, 1fr) 232px;
-  gap: 14px;
-  align-items: start;
+  display: block;
 }
 .lado {
+  position: absolute;
+  z-index: 3;
   display: grid;
-  gap: 10px;
+  gap: 8px;
   align-content: start;
-  max-height: var(--ladomax, none);
+  width: 232px;
+  max-width: 46%;
+  max-height: calc(100% - 16px);
   overflow-y: auto;
   scrollbar-width: thin;
+}
+.lado.esq {
+  top: 8px;
+  left: 50px;
+}
+.lado.dir {
+  top: 44px;
+  right: 8px;
 }
 .aba {
   background: var(--card);
@@ -1361,21 +1370,11 @@ main:has(#v-armazem.on) {
   }
 }
 @media (max-width: 960px) {
-  .arm3 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .arm3 .stage {
-    order: 1;
+  .lado {
+    width: 190px;
   }
   .lado.esq {
-    order: 2;
-  }
-  .lado.dir {
-    order: 3;
-  }
-  .lado {
-    max-height: none;
-    overflow: visible;
+    left: 46px;
   }
 }
 .abac .feed li > span:last-child {
@@ -1387,5 +1386,9 @@ main:has(#v-armazem.on) {
 @media (min-width: 961px) {
   main:has(#v-armazem.on) {
     max-width: 1680px;
+  }
+  .arm3 .fig {
+    aspect-ratio: auto;
+    height: var(--figmax, 420px);
   }
 }
