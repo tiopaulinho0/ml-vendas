@@ -1259,9 +1259,6 @@ main:has(#v-armazem.on) {
   display: grid;
   gap: 10px;
   align-content: start;
-  max-height: var(--ladomax, none);
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 .aba {
   background: var(--card);
