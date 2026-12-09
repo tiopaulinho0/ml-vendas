@@ -1389,15 +1389,3 @@ main:has(#v-armazem.on) {
     max-width: 1680px;
   }
 }
-.aba-campo .abac {
-  padding: 0;
-  border-top: 0;
-}
-.aba-campo .stage {
-  border: 0;
-  box-shadow: none;
-}
-.aba-campo > .abah {
-  min-height: 44px;
-  font-size: 15px;
-}

@@ -61,8 +61,7 @@ function renderArmazem() {
   } catch {}
   const pintar = () => {
     for (const a of document.querySelectorAll("#arm3 .aba")) {
-      const k = a.dataset.aba,
-        on = aberto[k] ?? k === "campo"; // o Armazém começa aberto; as outras abas, fechadas
+      const on = !!aberto[a.dataset.aba];
       a.querySelector(".abah").setAttribute("aria-expanded", on);
       a.querySelector(".abac").hidden = !on;
     }
@@ -71,12 +70,11 @@ function renderArmazem() {
     const h = ev.target.closest(".abah");
     if (!h) return;
     const k = h.parentElement.dataset.aba;
-    aberto[k] = !(aberto[k] ?? k === "campo");
+    aberto[k] = !aberto[k];
     try {
       localStorage.setItem(chave, JSON.stringify(aberto));
     } catch {}
     pintar();
-    if (k === "campo") dispatchEvent(new Event("resize")); // o campo refaz o enquadramento ao reabrir
     if (typeof ajustarAltura === "function") ajustarAltura();
   });
   pintar();
