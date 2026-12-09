@@ -168,6 +168,10 @@ def montar(app, usuario, banco, cfg_ml):
         _erro(lambda: ep.descartar(conn, d.chave))
         return {"ok": True}
 
+    @r.post("/anuncios/descartar-pendentes")
+    def descartar_pendentes(conn=Depends(con)):
+        return {"descartados": ep.descartar_pendentes(conn)}
+
     @r.post("/anuncios/aceitar-sugestoes")
     def aceitar(conn=Depends(con)):
         n = ep.aceitar_sugestoes(conn)

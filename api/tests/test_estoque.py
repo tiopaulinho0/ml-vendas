@@ -146,7 +146,7 @@ def test_disponivel_reserva_baixa_e_envio(conn):
     r = mle.depois(conn, CFG, {"tipo": "venda"})
     assert {m["chave"]: m["depois"] for m in r["mudancas"]} == {"MLB1": 8, "MLB2": 4}
     o = ep._uma(conn, "SELECT * FROM ep_pedidos WHERE id='1'")
-    assert o["etapa"] == "venda" and o["limite_em"] == "2030-01-02T03:00:00Z"
+    assert o["etapa"] == "venda" and o["limite_em"] == "2030-01-03T02:59:00Z"  # só a data conta: até 23:59
     assert ep.saldos(conn)["POTE-500"] == 10  # só reservado
 
     # ligar o envio manda tudo ao ML
@@ -230,6 +230,41 @@ def test_descartar_volta_na_importacao(conn):
     assert "MLB4-41" in {a["chave"] for a in ep.anuncios(conn)}
 
 
+def test_descartar_restante(conn):
+    _base(conn)
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}])
+    assert ep.descartar_pendentes(conn) == 4  # MLB2, MLB3, MLB4-41, MLB4-42
+    assert {a["chave"] for a in ep.anuncios(conn)} == {"MLB1"}
+    mle.importar_anuncios(conn, CFG)
+    assert len(ep.anuncios(conn)) == 5
+
+
+def test_full_vem_do_ml(conn):
+    # MLB1 tem estoque no centro do ML (user_product com meli_facility), embora a logística não diga Full;
+    # MLB2 tem inventory_id. A quantidade do Full é a do centro do ML, não a soma com o depósito.
+    _MLFalso.dados["/items/MLB1"]["user_product_id"] = "UP1"
+    _MLFalso.dados["/user-products/UP1/stock"] = {"locations": [{"type": "selling_address", "quantity": 3},
+                                                                {"type": "meli_facility", "quantity": 11}]}
+    _MLFalso.dados["/items/MLB2"]["inventory_id"] = "INV2"
+    _base(conn)
+    a1, a2, a3 = _anuncio(conn, "MLB1"), _anuncio(conn, "MLB2"), _anuncio(conn, "MLB4-41")
+    assert (a1["origem"], a1["qtd_ml"]) == ("full", 11)
+    assert (a2["origem"], a2["qtd_ml"]) == ("full", 1)
+    assert a3["origem"] == "dep"
+    # a origem não se escolhe no app
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}], "dep")
+    assert _anuncio(conn, "MLB1")["origem"] == "full"
+
+
+def test_venda_pelo_full_marca_anuncio(conn):
+    _base(conn)
+    _pedido(5, "MLB4", var=41, ship={"status": "ready_to_ship", "logistic_type": "fulfillment"})
+    mle.processar_pedido(conn, CFG, 5)
+    assert _anuncio(conn, "MLB4-41")["origem"] == "full"
+    mle.importar_anuncios(conn, CFG)  # o item não diz Full, mas a venda saiu do Full: continua Full
+    assert _anuncio(conn, "MLB4-41")["origem"] == "full"
+
+
 def test_variacoes_enviam_todas(conn):
     d1, _ = _base(conn)
     ep.criar_produto(conn, "TAMPA-AZ", "Tampa azul", d1["id"], 9)
@@ -249,14 +284,62 @@ def test_full_envio(conn):
     e = ep.criar_envio_full(conn, "MLB3", 4)
     assert e["picks"] == [{"sku": "POTE-500", "a": f"{d1['id']}/A-01", "q": 8}]
     assert ep.saldos(conn)["POTE-500"] == 2
-    ep.mudar_envio_full(conn, e["id"], "transito")
-    ep.mudar_envio_full(conn, e["id"], "recebido")
+    assert ep._uma(conn, "SELECT status FROM ep_envios_full")["status"] == "transito"  # saída registrada
+    ep.mudar_envio_full(conn, e["id"], "recebido")  # plano B manual
     assert ep._uma(conn, "SELECT status FROM ep_envios_full")["status"] == "recebido"
     # venda Full não reserva nem baixa o depósito
     _pedido(5, "MLB3", ship={"status": "shipped", "logistic_type": "fulfillment"})
     mle.processar_pedido(conn, CFG, 5)
     assert ep._uma(conn, "SELECT etapa, full_ml FROM ep_pedidos WHERE id='5'") == {"etapa": "env", "full_ml": 1}
     assert ep.saldos(conn)["POTE-500"] == 2
+
+
+def test_full_recebimento_pelo_ml(conn):
+    _MLFalso.dados["/items/MLB3"]["inventory_id"] = "INV3"
+    _MLFalso.dados["/inventories/INV3/stock/fulfillment"] = {"inventory_id": "INV3", "available_quantity": 7}
+    d1, _ = _base(conn)
+    a = _anuncio(conn, "MLB3")
+    assert (a["origem"], a["inventory_id"], a["qtd_ml"]) == ("full", "INV3", 7)
+    ep.vincular(conn, "MLB3", [{"sku": "POTE-500", "u": 2}])
+    e1 = ep.criar_envio_full(conn, "MLB3", 3)
+    e2 = ep.criar_envio_full(conn, "MLB3", 2)
+    assert ep.saldos(conn)["POTE-500"] == 0
+    # nada recebido ainda: continua a caminho
+    _MLFalso.dados["/stock/fulfillment/operations/search"] = {"results": [], "paging": {"scroll": None}}
+    assert mle.conferir_full(conn, CFG)["recebidos"] == 0
+    # o ML recebeu o primeiro envio em duas partes (mesmo inbound) e contou 2 em vez de 3; o saldo vem do ML
+    hoje = ep.agora()
+    _MLFalso.dados["/stock/fulfillment/operations/search"] = {"results": [
+        {"id": 1, "type": "INBOUND_RECEPTION", "date_created": hoje, "detail": {"available_quantity": 1},
+         "external_references": [{"type": "inbound_id", "value": "IN-9"}]},
+        {"id": 2, "type": "INBOUND_RECEPTION", "date_created": hoje, "detail": {"available_quantity": 1},
+         "external_references": [{"type": "inbound_id", "value": "IN-9"}]},
+        {"id": 3, "type": "SALE_CONFIRMATION", "date_created": hoje, "detail": {"available_quantity": -1}}],
+        "paging": {"scroll": None}}
+    _MLFalso.dados["/inventories/INV3/stock/fulfillment"]["available_quantity"] = 8
+    assert mle.conferir_full(conn, CFG)["recebidos"] == 1
+    r1 = ep._uma(conn, "SELECT status, recebido_qtd, inbound_id FROM ep_envios_full WHERE id=?", (e1["id"],))
+    assert r1 == {"status": "recebido", "recebido_qtd": 2, "inbound_id": "IN-9"}
+    assert ep._uma(conn, "SELECT status FROM ep_envios_full WHERE id=?", (e2["id"],))["status"] == "transito"
+    assert _anuncio(conn, "MLB3")["qtd_ml"] == 8
+    assert any(ev["tipo"] == "falta" for ev in ep._linhas(conn, "SELECT tipo FROM ep_eventos"))
+    # o mesmo recebimento não é usado de novo para o segundo envio
+    assert mle.conferir_full(conn, CFG)["recebidos"] == 0
+
+
+def test_prazo_de_envio_vem_do_lead_time(conn):
+    _base(conn)
+    core.gravar_config(conn, "ep_corte_ml", "13:00")
+    # formato novo do /shipments: o prazo só vem em /shipments/{id}/lead_time
+    _pedido(8, "MLB1", ship={"status": "ready_to_ship", "substatus": "invoice_pending", "logistic": {"type": "drop_off"}})
+    _MLFalso.dados["/shipments/7008/lead_time"] = {"estimated_handling_limit": {"date": "2030-01-03T00:00:00.000-03:00"}}
+    mle.processar_pedido(conn, CFG, 8)
+    o = ep._uma(conn, "SELECT etapa, limite_em FROM ep_pedidos WHERE id='8'")
+    assert o == {"etapa": "nf", "limite_em": "2030-01-03T16:00:00Z"}  # meia-noite vira o horário de coleta
+    # prazo com horário: usa como veio, e corrige pedido já gravado
+    _MLFalso.dados["/shipments/7008/lead_time"] = {"estimated_handling_limit": {"date": "2030-01-04T15:30:00.000-03:00"}}
+    assert mle.revisar_abertos(conn, CFG) == 1
+    assert ep._uma(conn, "SELECT limite_em FROM ep_pedidos WHERE id='8'")["limite_em"] == "2030-01-04T18:30:00Z"
 
 
 def test_perguntas(conn):

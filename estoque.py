@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 import core
 
-VERSAO = 1
+VERSAO = 2
 BRT = timezone(timedelta(hours=-3))
 ETAPAS = ("venda", "nf", "sep", "env")
 ABERTAS = ("venda", "nf")          # reservam estoque
@@ -76,6 +76,11 @@ def _schema(pg):
     ]
 
 
+# colunas que chegaram depois da primeira versão (tabela, coluna, tipo)
+_COLUNAS_NOVAS = [("ep_anuncios", "inventory_id", "TEXT"), ("ep_envios_full", "recebido_qtd", "INTEGER"),
+                  ("ep_envios_full", "inbound_id", "TEXT")]
+
+
 def garantir(conn):
     """Cria as tabelas do Estoque Pixel se esta conexão ainda não fez isso nesta versão."""
     if getattr(conn, "versao_estoque", None) == VERSAO:
@@ -85,10 +90,15 @@ def garantir(conn):
         cur.execute("SELECT pg_advisory_xact_lock(434343)")
         for s in _schema(True):
             cur.execute(s)
+        for t, col, tipo in _COLUNAS_NOVAS:
+            cur.execute(f"ALTER TABLE {t} ADD COLUMN IF NOT EXISTS {col} {tipo}")
         conn.con.commit()
     else:
         for s in _schema(False):
             conn.con.execute(s)
+        for t, col, tipo in _COLUNAS_NOVAS:
+            if col not in {r[1] for r in conn.con.execute(f"PRAGMA table_info({t})").fetchall()}:
+                conn.con.execute(f"ALTER TABLE {t} ADD COLUMN {col} {tipo}")
         conn.con.commit()
     conn.versao_estoque = VERSAO
     return conn
@@ -510,7 +520,7 @@ def vincular(conn, chave, comp, origem=None):
     if not a:
         raise ErroEstoque("Anúncio não encontrado")
     comp = _comp_valida(conn, comp)
-    origem = origem if origem in ("dep", "full") else a["origem"]
+    origem = a["origem"]  # Full ou depósito vem do Mercado Livre; não se escolhe no app
     conn.execute("UPDATE ep_anuncios SET composicao=?, sugestao=NULL, novo=0, origem=? WHERE conta_id=? AND chave=?",
                  (json.dumps(comp), origem, conn.conta, chave))
     evento(conn, "anuncio", f"Anúncio {chave} vinculado: " + " + ".join(f"{c['u']}× {c['sku']}" for c in comp),
@@ -527,6 +537,23 @@ def descartar(conn, chave):
     if _j(a["composicao"], []):
         raise ErroEstoque("Esse anúncio já tem composição; edite em vez de descartar")
     conn.execute("DELETE FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave))
+    conn.commit()
+
+
+def descartar_pendentes(conn):
+    """Descarta de uma vez todos os anúncios ainda sem composição. Eles voltam na próxima importação."""
+    n = 0
+    for a in anuncios(conn):
+        if not a["comp"]:
+            conn.execute("DELETE FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, a["chave"]))
+            n += 1
+    conn.commit()
+    return n
+
+
+def marcar_full(conn, chave):
+    """O anúncio passa a ser do Full (o estoque dele é o que o ML informa)."""
+    conn.execute("UPDATE ep_anuncios SET origem='full' WHERE conta_id=? AND chave=?", (conn.conta, chave))
     conn.commit()
 
 
@@ -549,20 +576,24 @@ def gravar_anuncio_ml(conn, d, origem_evento=None):
     atual = _uma(conn, "SELECT chave, composicao, origem FROM ep_anuncios WHERE conta_id=? AND chave=?",
                  (conn.conta, d["chave"]))
     if atual:
-        # a origem (Full ou depósito) segue a logística do ML, a não ser que o anúncio já tenha composição
-        # e a logística não tenha mudado
+        # a origem (Full ou depósito) segue o ML. Se o cadastro do item não indica Full, mas o ML despachou
+        # vendas dele pelo Full nos últimos 30 dias, ele continua no Full.
+        if atual["origem"] == "full" and d["origem"] != "full" and _uma(
+                conn, "SELECT id FROM ep_pedidos WHERE conta_id=? AND chave=? AND full_ml=1 AND criado_em>=?",
+                (conn.conta, d["chave"], iso(datetime.now(timezone.utc) - timedelta(days=30)))):
+            d = {**d, "origem": "full"}
         conn.execute("UPDATE ep_anuncios SET titulo=?, variacao_nome=?, sku_ml=?, origem=?, status=?, qtd_ml=?, "
-                     "thumbnail=?, permalink=?, atualizado_em=? WHERE conta_id=? AND chave=?",
+                     "thumbnail=?, permalink=?, inventory_id=?, atualizado_em=? WHERE conta_id=? AND chave=?",
                      (d["titulo"], d.get("variacao_nome"), d.get("sku_ml"), d["origem"], d.get("status"), d.get("qtd_ml"),
-                      d.get("thumbnail"), d.get("permalink"), agora(), conn.conta, d["chave"]))
+                      d.get("thumbnail"), d.get("permalink"), d.get("inventory_id"), agora(), conn.conta, d["chave"]))
         return False
     comp, conf = sugerir(f"{d['titulo']} {d.get('variacao_nome') or ''}", produtos(conn), d.get("sku_ml"))
     conn.execute("INSERT INTO ep_anuncios(conta_id, chave, item_id, variacao_id, titulo, variacao_nome, sku_ml, origem, "
-                 "status, qtd_ml, sugestao, confianca, novo, chegou_em, thumbnail, permalink, atualizado_em) "
-                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 "status, qtd_ml, sugestao, confianca, novo, chegou_em, thumbnail, permalink, atualizado_em, inventory_id) "
+                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                  (conn.conta, d["chave"], d["item_id"], d.get("variacao_id") or "", d["titulo"], d.get("variacao_nome"),
                   d.get("sku_ml"), d["origem"], d.get("status"), d.get("qtd_ml"), json.dumps(comp), conf,
-                  1 if origem_evento else 0, agora(), d.get("thumbnail"), d.get("permalink"), agora()))
+                  1 if origem_evento else 0, agora(), d.get("thumbnail"), d.get("permalink"), agora(), d.get("inventory_id")))
     if origem_evento:
         evento(conn, "anuncio_novo", f"Anúncio novo no Mercado Livre: {d['chave']} “{d['titulo']}”. Cadastre os itens que compõem",
                {"chave": d["chave"]}, origem_evento)
@@ -673,6 +704,8 @@ def gravar_pedido(conn, d, origem="webhook ML"):
                 "envio_substatus": d.get("envio_substatus"), "atualizado_em": agora()}
         if d.get("limite_em"):
             sets["limite_em"] = d["limite_em"]
+            if d["limite_em"] > agora():
+                sets["atrasado"] = 0  # o prazo certo veio do ML e ainda não venceu
         cols = ", ".join(f"{k}=?" for k in sets)
         conn.execute(f"UPDATE ep_pedidos SET {cols} WHERE conta_id=? AND id=? AND chave=?",
                      (*sets.values(), conn.conta, str(d["id"]), d["chave"]))
@@ -709,12 +742,13 @@ def criar_envio_full(conn, chave, qtd):
         if livre.get(c["sku"], 0) < int(c["u"]) * qtd:
             falta = int(c["u"]) * qtd - max(0, livre.get(c["sku"], 0))
             raise ErroEstoque(f"Faltam {falta}× {c['sku']} livres (há pedidos reservando unidades)")
-    cur = conn.execute("INSERT INTO ep_envios_full(conta_id, chave, qtd, status, criado_em) VALUES (?,?,?,?,?) RETURNING id",
-                       (conn.conta, chave, qtd, "prep", agora()))
+    # o envio é criado no Seller Center do ML; aqui se registra a saída do depósito (já fica "a caminho")
+    cur = conn.execute("INSERT INTO ep_envios_full(conta_id, chave, qtd, status, criado_em, despachado_em) "
+                       "VALUES (?,?,?,?,?,?) RETURNING id", (conn.conta, chave, qtd, "transito", agora(), agora()))
     eid = cur.fetchone()[0]
     picks, _ = _separar(conn, a["comp"], qtd, f"ENV-{eid}", "Saída para Full", f"Envio Full {chave}")
     conn.execute("UPDATE ep_envios_full SET picks=? WHERE id=?", (json.dumps(picks), eid))
-    evento(conn, "envio_criado", f"ENV-{eid}: {qtd}× {chave} separado para o Full ("
+    evento(conn, "envio_criado", f"ENV-{eid}: {qtd}× {chave} saiu do depósito para o Full ("
            + ", ".join(f"{p['q']}× {p['sku']}" for p in picks) + ")", {"e": eid, "picks": picks})
     conn.commit()
     return {"id": eid, "picks": picks}
@@ -733,6 +767,33 @@ def mudar_envio_full(conn, eid, status):
         conn.execute("UPDATE ep_envios_full SET status='recebido', recebido_em=? WHERE id=?", (agora(), e["id"]))
         evento(conn, "full_recebido", f"ENV-{e['id']} recebido no Full: +{e['qtd']} no {e['chave']}",
                {"e": e["id"], "chave": e["chave"], "q": e["qtd"]})
+    conn.commit()
+
+
+def receber_envio_full(conn, eid, recebido, inbound_id=None, origem="API ML"):
+    """O ML registrou o recebimento no centro dele. Marca o envio como recebido com a quantidade que o ML contou
+    e avisa se veio diferente do que saiu do depósito."""
+    e = _uma(conn, "SELECT id, chave, qtd, status, recebido_qtd FROM ep_envios_full WHERE conta_id=? AND id=?",
+             (conn.conta, int(eid)))
+    if not e:
+        return
+    recebido = int(recebido)
+    novo = e["status"] != "recebido"
+    conn.execute("UPDATE ep_envios_full SET status='recebido', recebido_em=COALESCE(recebido_em, ?), recebido_qtd=?, "
+                 "inbound_id=COALESCE(?, inbound_id) WHERE id=?", (agora(), recebido, inbound_id, e["id"]))
+    if novo or (e["recebido_qtd"] or 0) != recebido:
+        evento(conn, "full_recebido", f"ENV-{e['id']} recebido no Full pelo Mercado Livre: {recebido} de {e['qtd']} "
+               f"no {e['chave']}", {"e": e["id"], "chave": e["chave"], "q": recebido}, origem)
+        if recebido != e["qtd"]:
+            evento(conn, "falta", f"ENV-{e['id']}: saíram {e['qtd']} do depósito e o Mercado Livre contou {recebido} "
+                   f"no Full ({e['chave']}). Confira com o ML", {"e": e["id"], "chave": e["chave"]}, origem)
+    conn.commit()
+
+
+def atualizar_qtd_full(conn, chave, qtd):
+    """Saldo do Full informado pelo ML (nunca calculado pelo app)."""
+    conn.execute("UPDATE ep_anuncios SET qtd_ml=?, atualizado_em=? WHERE conta_id=? AND chave=?",
+                 (max(0, int(qtd)), agora(), conn.conta, chave))
     conn.commit()
 
 
@@ -820,7 +881,7 @@ def estado(conn):
                             "criado_em >= ? OR enviado_em >= ?) ORDER BY criado_em", (conn.conta, corte, corte))
     for o in pedidos:
         o["picks"] = _j(o["picks"], [])
-    envios = _linhas(conn, "SELECT id, chave, qtd, status, criado_em, despachado_em, recebido_em, picks FROM ep_envios_full "
+    envios = _linhas(conn, "SELECT id, chave, qtd, status, criado_em, despachado_em, recebido_em, recebido_qtd, picks FROM ep_envios_full "
                            "WHERE conta_id=? ORDER BY id DESC LIMIT 60", (conn.conta,))
     for e in envios:
         e["picks"] = _j(e["picks"], [])

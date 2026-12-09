@@ -16,7 +16,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const TOPICOS = new Set(["orders_v2", "orders", "questions", "items", "shipments"]);
+const TOPICOS = new Set(["orders_v2", "orders", "questions", "items", "shipments", "fbm_stock_operations"]);
 const API = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
 type Aviso = { topic?: string; resource?: string; user_id?: number | string; application_id?: number | string };

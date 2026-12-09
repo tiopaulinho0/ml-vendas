@@ -3,7 +3,7 @@
 <title>Estoque pixel</title>
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&family=Work+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /* VOICE: ferramenta de trabalho com alma de jogo idle; telas de operação diretas, o jogo só no Armazém
    IDEA: um armazém de brinquedo em pixel art que só se mexe quando chega um evento (webhook) de verdade
@@ -13,8 +13,9 @@
 :root{color-scheme:light dark;--bg:light-dark(#f3f2ee,#13121a);--card:light-dark(#ffffff,#1e1c29);--ink:light-dark(#191726,#f1efe8);--mute:light-dark(#5d5a6b,#aaa6b8);--line:light-dark(#191726,#3d3a52);--soft:light-dark(#e7e5df,#2a2838);--sh:light-dark(#191726,#000);--night:#1c1a2e;--ml:#ffe600;--mlink:#2d3277;--tt:#111111;--ttp:#fe2c55;--ttc:#25f4ee;--bad:light-dark(#c62f2f,#ff7b7b);--warn:light-dark(#9a6200,#ffc061);--ok:light-dark(#22743a,#7fd894)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Work Sans",system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3,.px{font-family:"Pixelify Sans","Work Sans",sans-serif;font-weight:600;line-height:1.1;margin:0}
+body{margin:0;font-variant-numeric:tabular-nums;background:var(--bg);color:var(--ink);font:16px/1.5 "Work Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Pixelify Sans","Work Sans",sans-serif;font-weight:600;line-height:1.1;margin:0}
+h3,.px{font-family:"Work Sans",system-ui,sans-serif;font-weight:700;line-height:1.15;margin:0;font-variant-numeric:tabular-nums;letter-spacing:0}
 h2{font-size:clamp(26px,3.2vw,34px);text-wrap:balance}h3{font-size:20px;margin-bottom:10px}
 button,select,input,textarea{font:inherit;font-size:16px;color:inherit}
 button{min-height:44px;padding:0 14px;border:2px solid var(--line);background:var(--ink);color:var(--bg);cursor:pointer;box-shadow:3px 3px 0 var(--sh);font-weight:600}
@@ -28,15 +29,15 @@ label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
 .top{position:sticky;top:0;z-index:20;background:var(--night);color:#f1efe8;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:10px max(3vw,14px)}
 .brand{display:flex;align-items:center;gap:10px;font-size:22px}
 .logo{width:28px;height:28px;background:linear-gradient(90deg,var(--ml) 50%,var(--ttp) 50%);box-shadow:inset -4px -4px 0 rgba(0,0,0,.3),3px 3px 0 #000}
-.clock{font-family:"Pixelify Sans";font-size:20px;padding:4px 10px;background:#000;color:#9dff9d;letter-spacing:1px}
-.hs{display:flex;gap:16px;font-size:14px;color:#c9c5d8}.hs b{font-family:"Pixelify Sans";font-size:20px;color:#fff;margin-left:4px}
+.clock{font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums;font-size:20px;padding:4px 10px;background:#000;color:#9dff9d;letter-spacing:1px}
+.hs{display:flex;gap:16px;font-size:14px;color:#c9c5d8}.hs b{font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums;font-size:20px;color:#fff;margin-left:4px}
 .top .end{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .top button{background:#2c2945;color:#fff;border-color:#000;box-shadow:3px 3px 0 #000}
 .sw{display:flex;align-items:center;gap:8px;color:#fff;font-size:14px;margin:0;cursor:pointer;min-height:44px}.sw input{width:20px;min-height:20px;accent-color:var(--ttp)}
 .tabs{display:flex;gap:4px;padding:0 max(3vw,14px);background:var(--night);border-bottom:4px solid #000;overflow-x:auto;position:sticky;top:var(--toph,64px);z-index:19}
-.tabs a{flex:none;color:#c9c5d8;text-decoration:none;padding:10px 14px;font-family:"Pixelify Sans";font-size:18px;display:flex;gap:6px;align-items:center;min-height:44px}
+.tabs a{flex:none;color:#c9c5d8;text-decoration:none;padding:10px 14px;font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums;font-size:18px;display:flex;gap:6px;align-items:center;min-height:44px}
 .tabs a[aria-current=page]{background:var(--bg);color:var(--ink)}
-.badge{background:var(--ttp);color:#fff;font-size:12px;font-family:"Work Sans";font-weight:600;padding:0 6px;min-width:20px;text-align:center}
+.badge{background:var(--ttp);color:#fff;font-size:13px;font-family:"Work Sans";font-weight:600;padding:0 6px;min-width:20px;text-align:center}
 main{padding:20px max(3vw,14px) 60px;max-width:1320px;margin:0 auto}
 .view{display:none}.view.on{display:block}
 .head{display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between;margin-bottom:16px}
@@ -49,14 +50,14 @@ main{padding:20px max(3vw,14px) 60px;max-width:1320px;margin:0 auto}
 .bar button{background:#2c2945;color:#fff;border-color:#000;box-shadow:2px 2px 0 #000;min-height:40px;font-size:14px}
 .bar .lab{color:#9d99b3;font-size:13px;margin-right:2px}
 .bar .on{background:var(--ttp)}
-.chip{display:inline-block;font-size:12px;font-weight:600;padding:1px 7px;border:1.5px solid var(--line);white-space:nowrap}
+.chip{display:inline-block;font-size:13px;font-weight:600;padding:1px 7px;border:1.5px solid var(--line);white-space:nowrap}
 .chip.ml{background:var(--ml);color:var(--mlink);border-color:var(--mlink)}
 .chip.tt{background:var(--tt);color:#fff;border-color:#000;box-shadow:-2px 0 0 var(--ttc),2px 0 0 var(--ttp)}
 .chip.full{background:#fff3a8;color:#5c4b00}.chip.src{background:var(--soft);border-color:transparent;color:var(--mute)}
 .feed{list-style:none;margin:0;padding:0;max-height:330px;overflow:auto;font-size:14px}
 .feed li{display:grid;grid-template-columns:44px auto 1fr;gap:8px;padding:6px 0;border-bottom:1px dashed var(--soft);align-items:baseline}
-.feed time{font-family:"Pixelify Sans";color:var(--mute)}
-.big{font-family:"Pixelify Sans";font-size:clamp(40px,6vw,56px);line-height:1}
+.feed time{font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums;color:var(--mute)}
+.big{font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums;font-size:clamp(40px,6vw,56px);line-height:1}
 .meter{height:14px;border:2px solid var(--line);background:var(--soft);margin:8px 0}.meter i{display:block;height:100%;background:var(--ttc)}
 .meter.h i{background:var(--ok)}
 .check{list-style:none;padding:0;margin:0}.check li{display:flex;gap:10px;align-items:center;padding:6px 0;font-size:15px}
@@ -64,14 +65,14 @@ main{padding:20px max(3vw,14px) 60px;max-width:1320px;margin:0 auto}
 .check .done .st{background:var(--ok);color:#fff;border-color:var(--ok)}.check .done span{color:var(--mute);text-decoration:line-through}
 .check a{color:inherit;font-size:13px;margin-left:auto;white-space:nowrap}
 .plaq{display:flex;flex-wrap:wrap;gap:8px}.plaq div{border:2px solid var(--line);padding:6px 10px;font-size:13px;background:var(--soft);opacity:.45}.plaq div.got{opacity:1;background:#ffe9a6;color:#3a2c00;box-shadow:2px 2px 0 var(--sh)}
-.plaq b{display:block;font-family:"Pixelify Sans";font-size:15px}
-.resumo{font-size:17px;margin:0}.resumo b{font-family:"Pixelify Sans";font-size:20px}
+.plaq b{display:block;font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums;font-size:15px}
+.resumo{font-size:17px;margin:0}.resumo b{font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums;font-size:20px}
 .kan{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
 @media(max-width:1000px){.kan{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.kan{grid-template-columns:minmax(0,1fr)}}
 .col{background:var(--soft);border:2px solid var(--line);padding:10px;min-height:200px}
 .col h3{display:flex;justify-content:space-between;font-size:18px}
 .oc{background:var(--card);border:2px solid var(--line);box-shadow:3px 3px 0 var(--sh);padding:10px;margin-bottom:10px;font-size:14px}
-.oc .r{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.oc .r b{font-family:"Pixelify Sans";font-size:17px;margin-right:auto}
+.oc .r{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.oc .r b{font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums;font-size:17px;margin-right:auto}
 .oc p{margin:6px 0 0}.oc .sub{color:var(--mute);font-size:13px}.oc button{margin-top:8px;width:100%}
 .oc.late{border-color:var(--bad);box-shadow:3px 3px 0 var(--bad)}.oc .lt{color:var(--bad);font-weight:600}.oc .soon{color:var(--warn);font-weight:600}
 table{width:100%;border-collapse:collapse;font-size:15px}
@@ -88,7 +89,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .srow{display:grid;grid-template-columns:auto minmax(0,1fr) 120px auto;gap:10px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--soft)}
 .srow input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--ttp)}
 .note{font-size:13px;color:var(--mute);margin:8px 0 0}
-.addr{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.addr span{border:2px solid var(--line);padding:4px 8px;font-family:"Pixelify Sans"}
+.addr{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.addr span{border:2px solid var(--line);padding:4px 8px;font-family:"Work Sans";font-weight:700;font-variant-numeric:tabular-nums}
 #toasts{position:fixed;right:14px;bottom:14px;display:grid;gap:8px;z-index:50;max-width:min(360px,calc(100vw - 28px))}
 .toast{background:var(--night);color:#fff;border:2px solid #000;box-shadow:3px 3px 0 #000;padding:10px 12px;font-size:14px;animation:pop .25s steps(3)}
 @keyframes pop{from{transform:translateY(12px);opacity:0}}
@@ -182,18 +183,18 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 <section class="view" id="v-anuncios">
   <div class="head"><div><h2>Anúncios e disponível no Mercado Livre</h2><p>Disponível = menor valor de saldo livre do SKU ÷ unidades por venda, arredondado para baixo. Uma venda em qualquer anúncio recalcula todos os que usam o mesmo produto e o app envia o novo disponível ao Mercado Livre.</p></div>
     <button class="ghost" id="bImp">Importar anúncios do ML</button></div>
-  <div class="box imp-box" id="impBox" style="margin-bottom:18px" hidden><h3 id="impH">Anúncios novos: cadastre os itens que compõem</h3><p class="note" style="margin:0 0 10px">Quando um anúncio é criado no Mercado Livre, o ML avisa o app e ele aparece aqui sozinho. O app sugere os produtos pelo SKU do anúncio ou lendo o título. Confira, ajuste ou crie o produto e aceite. Enquanto não tiver os itens cadastrados, o app não mexe no disponível desse anúncio. Se não quiser cuidar de um anúncio agora, clique em Descartar: ele sai da lista e volta na próxima importação.</p><div class="imp" id="impList"></div><button class="sm" id="impAll" style="margin-top:12px">Aceitar todas as sugestões de confiança alta</button></div>
+  <div class="box imp-box" id="impBox" style="margin-bottom:18px" hidden><h3 id="impH">Anúncios novos: cadastre os itens que compõem</h3><p class="note" style="margin:0 0 10px">Quando um anúncio é criado no Mercado Livre, o ML avisa o app e ele aparece aqui sozinho. O app sugere os produtos pelo SKU do anúncio ou lendo o título. Confira, ajuste ou crie o produto e aceite. Enquanto não tiver os itens cadastrados, o app não mexe no disponível desse anúncio. Se não quiser cuidar de um anúncio agora, clique em Descartar: ele sai da lista e volta na próxima importação.</p><div class="imp" id="impList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="sm" id="impAll">Aceitar todas as sugestões de confiança alta</button><button class="ghost sm" id="impDescAll" title="Tira da lista todos os anúncios sem composição. Eles voltam na próxima importação">Descartar o restante</button></div></div>
   <div class="box impact" id="impact" style="margin-bottom:18px" hidden></div>
   <div class="box tw"><table class="stack" id="tList"></table></div>
   <div class="grid" style="margin-top:18px">
     <form class="box form" id="fList"><h3 id="flT">Escolha um anúncio para editar</h3>
       <div class="two"><div><label for="lId">Anúncio</label><input id="lId" disabled></div>
-        <div><label for="lLoc">Estoque de origem</label><select id="lLoc"><option value="dep">Depósito próprio</option><option value="full">Full Mercado Livre</option></select></div></div>
+        <div><label for="lLoc">Estoque de origem</label><input id="lLoc" disabled title="Vem do Mercado Livre. O estoque do Full só muda pelo ML e pela aba Envio Full"></div></div>
       <div><label for="lTit">Título</label><input id="lTit" disabled></div>
       <div><label>Composição (produto × unidades por venda)</label><div id="lComp"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="ghost sm" id="lAdd">Adicionar item</button><button type="button" class="ghost sm" id="npOpen" aria-expanded="false">Criar produto novo aqui</button></div></div>
-      <div class="np" id="np" hidden><h3 style="font-size:17px;margin:0">Produto novo</h3><p class="note" style="margin:0">Ele é cadastrado no estoque, ganha uma prateleira no depósito e entra direto nesta composição.</p>
+      <div class="np" id="np" hidden><h3 style="font-size:17px;margin:0">Produto novo</h3><p class="note" style="margin:0">Ele é cadastrado no estoque, ganha uma prateleira no depósito físico e entra direto nesta composição. O estoque do Full não entra aqui: ele vem do Mercado Livre e é abastecido pela aba Envio Full.</p>
         <div class="two"><div><label for="npSku">SKU base</label><input id="npSku" autocomplete="off"></div><div><label for="npNome">Nome</label><input id="npNome" autocomplete="off"></div></div>
-        <div class="three"><div><label for="npDep">Depósito</label><select id="npDep" class="depsel"></select></div><div><label for="npQ">Qtd em estoque</label><input id="npQ" type="number" min="0" value="0" inputmode="numeric"></div><div><label for="npU">Por venda</label><input id="npU" type="number" min="1" value="1" inputmode="numeric"></div></div>
+        <div class="three"><div><label for="npDep">Depósito</label><select id="npDep" class="depsel"></select></div><div><label for="npQ">Qtd no depósito</label><input id="npQ" type="number" min="0" value="0" inputmode="numeric"></div><div><label for="npU">Por venda</label><input id="npU" type="number" min="1" value="1" inputmode="numeric"></div></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="sm" id="npSave">Criar e adicionar</button><button type="button" class="ghost sm" id="npCancel">Cancelar</button></div><p class="msg" id="npMsg"></p></div>
       <p class="note" id="lPrev"></p>
       <div class="two"><button id="lSave">Salvar composição</button><button type="button" class="ghost" id="lNew">Limpar</button></div><p class="msg" id="lMsg"></p></form>
@@ -202,13 +203,13 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 </section>
 
 <section class="view" id="v-envio-full">
-  <div class="head"><div><h2>Envio Full</h2><p>Escolha o anúncio e quantos vão para o Full. O app tira do depósito a quantidade certa de cada produto da composição. No Full o saldo é do próprio Mercado Livre, contado por anúncio.</p></div></div>
+  <div class="head"><div><h2>Envio Full</h2><p>Crie o envio no Seller Center do Mercado Livre e registre aqui a saída: o app tira do depósito a quantidade certa de cada produto da composição. Quando o ML recebe a mercadoria no centro dele, o envio vira “Recebido” sozinho, com a quantidade que o ML contou. O saldo do Full é sempre o que o ML informa, por isso nunca fica negativo.</p></div></div>
   <div class="grid">
-    <form class="box form" id="fFull"><h3>Novo envio</h3>
+    <form class="box form" id="fFull"><h3>Registrar saída para o Full</h3>
       <div class="two"><div><label for="fLid">Anúncio</label><select id="fLid"></select></div>
         <div><label for="fQ">Quantidade do anúncio</label><input id="fQ" type="number" min="1" value="10" inputmode="numeric"></div></div>
       <div class="tw"><table id="tFullPrev"></table></div>
-      <button>Criar envio e tirar do depósito</button><p class="msg" id="fMsg"></p></form>
+      <button>Registrar saída e tirar do depósito</button><p class="msg" id="fMsg"></p></form>
     <div class="box"><h3>Estoque no Full por anúncio</h3><div class="tw"><table class="stack" id="tFullStock"></table></div><p class="note">No Full o saldo é contado por anúncio, porque o kit já vai montado. O número vem do Mercado Livre.</p></div>
   </div>
   <div class="box" style="margin-top:18px"><h3>Envios</h3><div class="tw"><table class="stack" id="tShip"></table></div></div>
@@ -273,13 +274,13 @@ const S={T:nowMin(),sound:false,work:false,pronto:false,last:0,viewDep:null,draf
  ach:new Set(lerLS('ep-ach',null)||[]),achInit:lerLS('ep-ach',null)!==null,avisados:new Set()};
 function aplicar(x){
  S.deps=x.depositos.map(d=>({id:String(d.id),nome:d.nome,end:d.endereco}));
- S.skus=x.produtos.map(p=>({sku:p.sku,nome:p.nome,col:p.cor||'#cccccc'}));
+ S.skus=x.produtos.map(p=>({sku:p.sku,nome:p.nome,col:p.cor||'#cccccc'})).sort((a,b)=>a.sku.localeCompare(b.sku,'pt-BR',{numeric:true}));
  S.addrs=x.prateleiras.map(p=>p.deposito_id+'/'+p.codigo);S.saldo={};
  for(const p of x.prateleiras){(S.saldo[p.sku]=S.saldo[p.sku]||{})[p.deposito_id+'/'+p.codigo]=p.saldo}
  S.listings=x.anuncios.map(a=>({id:a.chave,item:a.item_id,ch:'ml',tit:a.titulo+(a.variacao_nome?' · '+a.variacao_nome:''),loc:a.origem,comp:a.comp||[],sug:a.sug||[],conf:a.confianca,novo:!!a.novo,
   T:min(a.chegou_em),status:a.status,qml:a.qtd_ml,calc:a.calculado,sent:a.enviado,sentT:min(a.enviado_em),err:a.erro_envio,link:a.permalink,skuMl:a.sku_ml}));
  S.orders=x.pedidos.map(o=>({id:o.id,lid:o.chave,qtd:o.qtd||1,ch:'ml',st:o.etapa,T:min(o.criado_em),dl:min(o.limite_em),full:!!o.full_ml,picks:o.picks||[],tShip:min(o.enviado_em),late:!!o.atrasado,tit:o.titulo}));
- S.shipments=x.envios_full.map(e=>({id:'ENV-'+e.id,n:e.id,lid:e.chave,ch:'ml',q:e.qtd,st:e.status,T:min(e.criado_em),tR:min(e.recebido_em),picks:e.picks||[]}));
+ S.shipments=x.envios_full.map(e=>({id:'ENV-'+e.id,n:e.id,lid:e.chave,ch:'ml',q:e.qtd,st:e.status,T:min(e.criado_em),tR:min(e.recebido_em),qr:e.recebido_qtd??null,picks:e.picks||[]}));
  S.questions=x.perguntas.map(q=>({id:q.id,ch:'ml',lid:q.item_id,T:min(q.criado_em),q:q.texto,a:q.status==='ANSWERED'?(q.resposta||'(respondida)'):null,
   fechada:q.status!=='UNANSWERED'&&q.status!=='ANSWERED',via:q.via==='fora'?'direto no site do Mercado Livre':null,app:q.via==='app',aT:min(q.respondida_em)}));
  S.moves=x.movimentos.map(m=>({T:min(m.quando),tipo:m.tipo,sku:m.sku,de:m.de,para:m.para,q:m.qtd,ref:m.ref}));
@@ -370,7 +371,7 @@ function toast(m){const t=document.createElement('div');t.className='toast';t.te
 /* ---------- cena 2D: só reage a eventos ---------- */
 const cv=$('#cv'),g=cv.getContext('2d'),P=4;g.imageSmoothingEnabled=false;
 const px=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(Math.round(x)*P,Math.round(y)*P,Math.round(w)*P,Math.round(h)*P)};
-const tx=(s,x,y,c,sz=5)=>{g.fillStyle=c;g.font=`${sz*P}px "Pixelify Sans",monospace`;g.fillText(s,x*P,y*P)};
+const tx=(s,x,y,c,sz=5)=>{g.fillStyle=c;g.font=`bold ${sz*P}px "Work Sans",system-ui,sans-serif`;g.fillText(s,x*P,y*P)};
 const mk=(x,y,col,o={})=>({x,y,home:[x,y],col,q:[],cur:null,f:0,...o});
 const A={nf:mk(30,37,'#3d6fd8'),sep:mk(100,48,'#8a4fd0'),exp:mk(124,58,'#1aa38a'),rec:mk(132,30,'#e0782f'),full:mk(176,72,'#f2c200')};
 const V={truck:mk(146,-26,null,{v:1}),van:mk(146,72,null,{v:1})};
@@ -443,6 +444,7 @@ function loop(){if(!S.work){Object.values(A).forEach(run);Object.values(V).forEa
 
 /* ---------- render ---------- */
 let view='armazem';
+const porTitulo=(a,b)=>a.tit.localeCompare(b.tit,'pt-BR',{sensitivity:'base',numeric:true})||a.id.localeCompare(b.id);
 const compTxt=l=>l.comp.map(c=>c.u+'× '+esc(c.sku)).join(' + ');
 const mlLink=l=>l&&l.link?`<a href="${esc(l.link)}" target="_blank" rel="noopener">${esc(l.id)}</a>`:esc(l?l.id:'');
 function renderHeader(){$('#clock').textContent=hm(S.T);$('#hScore').textContent=score();$('#hHealth').textContent=S.health;
@@ -488,22 +490,22 @@ function noCanal(l){if(!S.conn.ml)return'<span class="lo">ML desconectado</span>
  return l.sent!=null?l.sent+' às '+hm(l.sentT):'<span class="note" style="margin:0">enviando…</span>'}
 function renderAnuncios(){
  const pend=S.listings.filter(l=>!l.comp.length&&l.status!=='closed');$('#impBox').hidden=!pend.length;$('#impH').textContent=`${pend.length} anúncio${pend.length>1?'s':''} sem composição: cadastre os itens que compõem`;
- $('#impList').innerHTML=[...pend].sort((a,b)=>(b.novo-a.novo)||(b.T??0)-(a.T??0)).slice(0,60).map(l=>{const s=l.sug||[],v=s.length?Math.min(...s.map(c=>Math.floor(Math.max(0,free(c.sku))/c.u))):null;return`<div class="it"><div class="r">${chip(l.ch)}<b>${mlLink(l)}</b><span>${esc(l.tit)}</span>${l.loc==='full'?'<span class="chip full">Full</span>':''}<span class="conf ${l.conf||'baixa'}">${CONF[l.conf||'baixa']}</span>${l.skuMl?`<span class="note" style="margin:0">SKU no ML: ${esc(l.skuMl)}</span>`:''}<span class="note" style="margin:0 0 0 auto">${l.novo?'chegou '+quando(l.T)+' pelo aviso do ML':'importado'}</span></div>
+ $('#impList').innerHTML=[...pend].sort(porTitulo).slice(0,60).map(l=>{const s=l.sug||[],v=s.length?Math.min(...s.map(c=>Math.floor(Math.max(0,free(c.sku))/c.u))):null;return`<div class="it"><div class="r">${chip(l.ch)}<b>${mlLink(l)}</b><span>${esc(l.tit)}</span>${l.loc==='full'?'<span class="chip full">Full</span>':''}<span class="conf ${l.conf||'baixa'}">${CONF[l.conf||'baixa']}</span>${l.skuMl?`<span class="note" style="margin:0">SKU no ML: ${esc(l.skuMl)}</span>`:''}<span class="note" style="margin:0 0 0 auto">${l.novo?'chegou '+quando(l.T)+' pelo aviso do ML':'importado'}</span></div>
   <div>Sugestão: ${sugTxt(s)}${v!==null?` → disponível <b class="px">${v}</b>`:''}</div><div class="acts">${s.length?`<button class="sm" data-acc="${esc(l.id)}">Aceitar sugestão</button>`:''}<button class="ghost sm" data-ed="${esc(l.id)}">${s.length?'Ajustar':'Vincular manualmente'}</button><button class="ghost sm" data-np="${esc(l.id)}">Criar produto novo</button><button class="ghost sm" data-desc="${esc(l.id)}" title="Tira da lista. Ele volta na próxima importação">Descartar</button></div></div>`}).join('')+(pend.length>60?`<p class="note">E mais ${pend.length-60}.</p>`:'');
  const im=S.impact;$('#impact').hidden=!(im&&im.mudancas&&im.mudancas.length);
  if(im&&im.mudancas&&im.mudancas.length){$('#impact').innerHTML=`<h3 style="margin:0">Impacto da última movimentação</h3><p style="margin:6px 0 0">${esc(im.texto||'Movimentação')} às ${hm(min(im.quando))} recalculou ${im.mudancas.length} anúncio(s). ${S.syncOn?'O novo disponível já foi enviado ao Mercado Livre.':'Modo ensaio: nada foi enviado ao ML.'}</p><ul>${im.mudancas.map(c=>`<li>${chip('ml')} ${esc(c.chave)} <s>${c.antes}</s> → <b>${c.depois}</b></li>`).join('')}</ul>`}
- const rows=[...S.listings].filter(l=>l.comp.length).sort((a,b)=>a.id.localeCompare(b.id));
+ const rows=[...S.listings].filter(l=>l.comp.length).sort(porTitulo);
  $('#tList').innerHTML=rows.length?`<thead><tr><th>Anúncio</th><th>Origem</th><th>Composição</th><th>Conta</th><th class="n">Disponível</th><th>No Mercado Livre</th><th></th></tr></thead><tbody>${rows.map(l=>{const v=avail(l);
   return`<tr><td><b>${mlLink(l)}</b>${l.status&&l.status!=='active'?` <span class="lo">${esc(l.status==='paused'?'pausado':l.status==='closed'?'finalizado':l.status)}</span>`:''}<br><span class="note" style="margin:0">${esc(l.tit)}</span></td><td>${l.loc==='full'?'<span class="chip full">Full ML</span>':'Depósito'}</td><td>${compTxt(l)}</td><td class="note">${breakdown(l)}</td><td class="n"><b class="px ${v===0?'z':v<=2?'lo':''}" style="font-size:20px">${v}</b></td><td>${noCanal(l)}</td><td><button class="ghost sm" data-ed="${esc(l.id)}">Editar</button></td></tr>`}).join('')}</tbody>`:'<tbody><tr><td>Nenhum anúncio com composição ainda. '+(S.listings.length?'Vincule os anúncios acima.':'Clique em “Importar anúncios do ML”.')+'</td></tr></tbody>';
  const rk=S.listings.map(l=>({l,h:S.orders.filter(o=>o.lid===l.id&&o.T>=meiaNoite()&&o.st!=='cancelada').reduce((t,o)=>t+o.qtd,0),s:S.v7[l.id]||0})).filter(r=>r.s||r.h).sort((a,b)=>b.s-a.s||b.h-a.h).slice(0,15);
  $('#tRank').innerHTML=rk.length?`<thead><tr><th>Anúncio</th><th class="n">Hoje</th><th class="n">7 dias</th></tr></thead><tbody>${rk.map(r=>`<tr><td>${chip(r.l.ch)} ${esc(r.l.id)}<br><span class="note" style="margin:0">${esc(r.l.tit)}</span></td><td class="n">${r.h}</td><td class="n">${r.s}</td></tr>`).join('')}</tbody>`:'<tbody><tr><td class="note">Sem vendas nos últimos 7 dias.</td></tr></tbody>';
  preview()}
-const STN={prep:'Em preparação',transito:'A caminho do Full',recebido:'Recebido no Full'};
+const STN={prep:'A caminho do Full',transito:'A caminho do Full',recebido:'Recebido no Full'};
 function fullOpts(){const v=$('#fLid').value,ls=S.listings.filter(l=>l.loc==='full'&&l.comp.length);$('#fLid').innerHTML=ls.map(l=>`<option value="${esc(l.id)}">${esc(l.id)} · ${esc(l.tit)}</option>`).join('')||'<option value="">Nenhum anúncio Full com composição</option>';if(v&&ls.some(l=>l.id===v))$('#fLid').value=v}
 function renderFull(){fullOpts();const l=L($('#fLid').value),q=Math.max(0,parseInt($('#fQ').value)||0);
  $('#tFullPrev').innerHTML=l?`<thead><tr><th>Produto</th><th class="n">Por anúncio</th><th class="n">Sai do depósito</th><th class="n">Livre hoje</th><th>De onde</th></tr></thead><tbody>${l.comp.map(c=>{const need=c.u*q,f=free(c.sku),r=pick([c],q);return`<tr><td>${esc(c.sku)}</td><td class="n">${c.u}</td><td class="n"><b>${need}</b></td><td class="n ${f<need?'z':''}">${f}</td><td>${r.err?'<span class="z">insuficiente</span>':r.picks.map(p=>p.q+' de '+esc(where(p.a))).join(', ')}</td></tr>`}).join('')}</tbody>`:'';
  $('#tFullStock').innerHTML=`<thead><tr><th>Anúncio</th><th class="n">No Full</th><th class="n">A caminho</th></tr></thead><tbody>${S.listings.filter(l=>l.loc==='full').map(l=>`<tr><td>${chip(l.ch)} <b>${mlLink(l)}</b><br><span class="note" style="margin:0">${l.comp.length?compTxt(l):'sem composição'}</span></td><td class="n"><b class="px" style="font-size:18px">${fullQ(l)}</b></td><td class="n">${transit(l)||''}</td></tr>`).join('')}</tbody>`;
- $('#tShip').innerHTML=`<thead><tr><th>Envio</th><th>Anúncio</th><th class="n">Qtd</th><th>Itens tirados do depósito</th><th>Status</th><th></th></tr></thead><tbody>${S.shipments.map(e=>`<tr><td><b class="px">${e.id}</b><br><span class="note" style="margin:0">criado ${quando(e.T)}</span></td><td>${chip(e.ch)} ${esc(e.lid)}</td><td class="n">${e.q}</td><td>${e.picks.map(p=>p.q+'× '+esc(p.sku)+' de '+esc(where(p.a))).join('<br>')}</td><td><span class="st-${e.st}">${STN[e.st]}</span>${e.tR?'<br><span class="note" style="margin:0">'+quando(e.tR)+'</span>':''}</td><td>${e.st==='prep'?`<button class="sm" data-dsp="${e.n}">Despachar</button>`:e.st==='transito'?`<button class="sm" data-rcv="${e.n}">Confirmar chegada</button>`:''}</td></tr>`).join('')}</tbody>`}
+ $('#tShip').innerHTML=`<thead><tr><th>Envio</th><th>Anúncio</th><th class="n">Qtd</th><th>Itens tirados do depósito</th><th>Status</th><th></th></tr></thead><tbody>${S.shipments.map(e=>`<tr><td><b class="px">${e.id}</b><br><span class="note" style="margin:0">criado ${quando(e.T)}</span></td><td>${chip(e.ch)} ${esc(e.lid)}</td><td class="n">${e.q}</td><td>${e.picks.map(p=>p.q+'× '+esc(p.sku)+' de '+esc(where(p.a))).join('<br>')}</td><td><span class="st-${e.st}">${STN[e.st]}</span>${e.tR?'<br><span class="note" style="margin:0">'+quando(e.tR)+(e.qr!=null?` · ML contou <b class="${e.qr!==e.q?'z':''}">${e.qr}</b>`:'')+'</span>':e.st!=='recebido'?'<br><span class="note" style="margin:0">esperando o ML registrar o recebimento</span>':''}</td><td>${e.st!=='recebido'?`<button class="ghost sm" data-rcv="${e.n}" title="Use só se o ML já recebeu e o app não percebeu">Marcar recebido</button>`:''}</td></tr>`).join('')}</tbody>`}
 function renderPerguntas(){const ae=document.activeElement;if(ae&&ae.closest&&ae.closest('#qList')&&ae.tagName==='TEXTAREA'){qDirty=true;return}
  const f=$('#qF').value,qs=S.questions.filter(q=>f==='all'||(!q.a&&!q.fechada)).sort((a,b)=>(!!a.a-!!b.a)||b.T-a.T);
  $('#qList').innerHTML=qs.length?qs.map(q=>{const l=LI(q.lid);return`<div class="box qc"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${chip(q.ch)}<b>${l?mlLink(l):esc(q.lid)}</b><span class="note" style="margin:0">${esc(l?.tit)} · ${quando(q.T)}</span></div>${l?.comp.length?`<p class="note" style="margin:0">Produtos do anúncio: ${compTxt(l)} · disponível ${avail(l)}</p>`:''}<q>${esc(q.q)}</q>${q.a?`<p class="ans">${q.via?'Respondida fora do app, '+esc(q.via)+', ':'Respondida pelo app '}${quando(q.aT)}: ${esc(q.a)}</p>`:q.fechada?'<p class="ans">Encerrada sem resposta</p>':`<label for="qa${esc(q.id)}">Resposta</label><textarea id="qa${esc(q.id)}" data-q="${esc(q.id)}" maxlength="2000">${esc(S.drafts[q.id]||'')}</textarea><button data-ans="${esc(q.id)}" style="justify-self:start">Responder no Mercado Livre</button>`}</div>`}).join(''):'<div class="box"><p class="resumo">Nenhuma pergunta sem resposta. Boa!</p></div>'}
@@ -532,10 +534,10 @@ let editing=null;
 function compRow(c={sku:S.skus[0]?.sku,u:1}){const d=document.createElement('div');d.className='comp';d.innerHTML=`<select aria-label="Produto">${S.skus.map(s=>`<option value="${esc(s.sku)}">${esc(s.sku)}</option>`).join('')}</select><input type="number" min="1" value="${c.u}" aria-label="Unidades por venda" inputmode="numeric"><button type="button" class="ghost sm" aria-label="Remover item">×</button>`;if(c.sku)d.querySelector('select').value=c.sku;$('#lComp').append(d)}
 function readComp(){const m={};$$('#lComp .comp').forEach(r=>{const s=r.querySelector('select').value,u=parseInt(r.querySelector('input').value)||0;if(s&&u>0)m[s]=(m[s]||0)+u});return Object.entries(m).map(([sku,u])=>({sku,u}))}
 function preview(){if(!editing){$('#lPrev').textContent='Clique em Editar, Ajustar ou Vincular num anúncio para mexer na composição.';return}const comp=readComp();if(!comp.length){$('#lPrev').textContent='Adicione ao menos um produto para calcular o disponível.';return}
- if($('#lLoc').value==='full'){$('#lPrev').textContent='Anúncio Full: o disponível é o estoque Full que o Mercado Livre informa. Abasteça pela aba Envio Full.';return}
+ const le=L(editing);if(le&&le.loc==='full'){$('#lPrev').textContent=`Anúncio Full: o disponível é o estoque que o Mercado Livre informa (${fullQ(le)} no Full agora). Aqui só se mexe no estoque do depósito; para o Full use a aba Envio Full.`;return}
  $('#lPrev').innerHTML=`Disponível calculado agora: <b class="px" style="font-size:18px">${avail({comp,loc:'dep'})}</b> (${comp.map(c=>`${Math.max(0,free(c.sku))} ${esc(c.sku)} ÷ ${c.u} = ${Math.max(0,Math.floor(Math.max(0,free(c.sku))/c.u))}`).join(' · ')})`}
-function newForm(){npShow(false);editing=null;$('#flT').textContent='Escolha um anúncio para editar';$('#lId').value='';$('#lTit').value='';$('#lComp').innerHTML='';$('#lMsg').textContent='';preview()}
-function editForm(id){npShow(false);const l=L(id);if(!l)return;editing=id;$('#flT').textContent=(l.comp.length?'Editar ':'Vincular ')+id;$('#lLoc').value=l.loc;$('#lId').value=l.id;$('#lTit').value=l.tit;$('#lComp').innerHTML='';
+function newForm(){npShow(false);editing=null;$('#flT').textContent='Escolha um anúncio para editar';$('#lId').value='';$('#lTit').value='';$('#lLoc').value='';$('#lComp').innerHTML='';$('#lMsg').textContent='';preview()}
+function editForm(id){npShow(false);const l=L(id);if(!l)return;editing=id;$('#flT').textContent=(l.comp.length?'Editar ':'Vincular ')+id;$('#lLoc').value=l.loc==='full'?'Full Mercado Livre (estoque do ML)':'Depósito próprio';$('#lId').value=l.id;$('#lTit').value=l.tit;$('#lComp').innerHTML='';
  const c=l.comp.length?l.comp:(l.sug?.length?l.sug:(S.skus.length?[{sku:S.skus[0].sku,u:1}]:[]));c.forEach(compRow);$('#lMsg').textContent=l.comp.length?'':l.sug?.length?'Sugestão carregada. Confira e salve.':S.skus.length?'Nenhum produto reconhecido. Escolha os produtos ou crie um novo aqui.':'Ainda não há produtos. Crie o primeiro aqui mesmo.';$('#lMsg').className='msg';preview();$('#fList').scrollIntoView({behavior:'smooth',block:'start'})}
 function refreshComp(){$$('#lComp select').forEach(e=>{const v=e.value;e.innerHTML=S.skus.map(s=>`<option value="${esc(s.sku)}">${esc(s.sku)}</option>`).join('');e.value=v})}
 const skuFrom=t=>norm(t).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(w=>w.length>2&&!['kit','com','para','unidades','und'].includes(w)).slice(0,2).join('-').toUpperCase().slice(0,30);
@@ -569,15 +571,19 @@ $('#hSku').onchange=renderEstoque;
 $('#v-anuncios').addEventListener('click',e=>{const ed=e.target.closest('[data-ed]');if(ed)return editForm(ed.dataset.ed);const np=e.target.closest('[data-np]');if(np){const l=L(np.dataset.np);editForm(l.id);if(!l.sug?.length){$('#lComp').innerHTML='';$('#lMsg').textContent=''}preview();return npShow(true,l.tit,l.skuMl)}
  const ds=e.target.closest('[data-desc]');if(ds){ds.disabled=true;if(editing===ds.dataset.desc)newForm();return acao(()=>api('/api/estoque/anuncios/descartar',{chave:ds.dataset.desc}),null).then(r=>{if(r){S.listings=S.listings.filter(l=>l.id!==ds.dataset.desc);render();toast(ds.dataset.desc+' descartado. Ele volta na próxima importação')}})}
  const ac=e.target.closest('[data-acc]');if(ac){const l=L(ac.dataset.acc);ac.disabled=true;acao(()=>api('/api/estoque/anuncios/vincular',{chave:l.id,comp:l.sug}),null)}});
+$('#impDescAll').onclick=e=>{const b=e.currentTarget,n=S.listings.filter(l=>!l.comp.length).length;
+ if(!b.dataset.ok){b.dataset.ok=1;b.textContent=`Confirmar: descartar ${n} anúncio${n>1?'s':''}`;setTimeout(()=>{delete b.dataset.ok;b.textContent='Descartar o restante'},6000);return}
+ delete b.dataset.ok;b.textContent='Descartar o restante';b.disabled=true;if(editing&&!L(editing)?.comp.length)newForm();
+ acao(()=>api('/api/estoque/anuncios/descartar-pendentes',{}),null).then(r=>{b.disabled=false;if(r){S.listings=S.listings.filter(l=>l.comp.length);render();toast(r.descartados+' anúncio(s) descartados. Eles voltam na próxima importação')}})};
 $('#impAll').onclick=()=>acao(()=>api('/api/estoque/anuncios/aceitar-sugestoes',{}),null).then(r=>r&&toast(r.vinculados?r.vinculados+' anúncio(s) vinculados':'Nenhuma sugestão de confiança alta pendente'));
-$('#lLoc').onchange=preview;$('#lComp').oninput=preview;
+$('#lComp').oninput=preview;
 $('#lComp').onclick=e=>{if(e.target.closest('button')){e.target.closest('.comp').remove();preview()}};
 $('#lAdd').onclick=()=>{if(!S.skus.length)return msg('#lMsg','Ainda não há produtos. Use “Criar produto novo aqui”.');compRow();preview()};$('#lNew').onclick=newForm;
 $('#fList').onsubmit=e=>{e.preventDefault();if(!editing)return msg('#lMsg','Escolha um anúncio na lista acima');const comp=readComp();if(!comp.length)return msg('#lMsg','A composição precisa de ao menos um produto');const id=editing;
- acao(()=>api('/api/estoque/anuncios/vincular',{chave:id,comp,origem:$('#lLoc').value}),()=>{const t=`${id} salvo`;newForm();return t},'#lMsg')};
+ acao(()=>api('/api/estoque/anuncios/vincular',{chave:id,comp}),()=>{const t=`${id} salvo`;newForm();return t},'#lMsg')};
 $('#fLid').onchange=renderFull;$('#fQ').oninput=renderFull;
 $('#fFull').onsubmit=e=>{e.preventDefault();const lid=$('#fLid').value,q=int($('#fQ').value);if(!lid)return msg('#fMsg','Escolha um anúncio Full');if(!(q>0))return msg('#fMsg','Informe uma quantidade maior que zero');
- acao(()=>api('/api/estoque/full/envios',{chave:lid,qtd:q}),r=>`Envio ENV-${r.id} criado: ${q}× ${lid}. Os itens já saíram do depósito`,'#fMsg')};
+ acao(()=>api('/api/estoque/full/envios',{chave:lid,qtd:q}),r=>`Saída ENV-${r.id} registrada: ${q}× ${lid}. Os itens já saíram do depósito e o app espera o ML confirmar o recebimento`,'#fMsg')};
 $('#tShip').onclick=e=>{const d=e.target.closest('[data-dsp]'),r=e.target.closest('[data-rcv]');if(d)acao(()=>api(`/api/estoque/full/envios/${d.dataset.dsp}/status`,{status:'transito'}),null);if(r)acao(()=>api(`/api/estoque/full/envios/${r.dataset.rcv}/status`,{status:'recebido'}),null)};
 $('#qF').onchange=renderPerguntas;
 $('#qList').oninput=e=>{if(e.target.dataset.q)S.drafts[e.target.dataset.q]=e.target.value};

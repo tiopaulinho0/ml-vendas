@@ -21,7 +21,8 @@ Regras:
 - **Disponível** do anúncio = menor `floor(livre do SKU ÷ unidades por venda)`, somando todos os depósitos.
   Livre = saldo nas prateleiras − unidades reservadas por pedidos ainda não separados.
 - Anúncio **Full**: o disponível é o que o próprio ML informa (o app não mexe). O app só tira do depósito o
-  que vai para o Full (aba Envio Full).
+  que vai para o Full (aba Envio Full). Se é Full ou depósito vem do ML (logística fulfillment, inventory_id,
+  estoque do user_product no centro do ML ou venda despachada pelo Full); não se escolhe no app.
 - **Pedido**: venda (reserva) → aguardando NF → em separação (baixa da prateleira, a mais cheia primeiro) →
   enviado. As etapas andam sozinhas com o status do envio no ML (`invoice_pending` = aguardando NF, etiqueta
   pronta = separação, `shipped` = enviado); os botões da aba Pedidos servem para quando quiser adiantar.
@@ -58,7 +59,7 @@ abra a aplicação e edite:
 - **Permissões (scopes)**: marque leitura **e escrita** (`read`, `write`) e acesso offline (`offline_access`).
   Escrita é necessária para mudar o estoque dos anúncios e responder perguntas.
 - **URL de retorno de notificações**: `https://ml-vendas-teal.vercel.app/api/ml/notificacoes`
-- **Tópicos**: Orders (`orders_v2`), Questions, Items e Shipments.
+- **Tópicos**: Orders (`orders_v2`), Questions, Items, Shipments e, em Fulfillment, **fbm stock operations** (o app confirma sozinho o recebimento dos envios Full e atualiza o saldo do Full).
 - A URL de redirecionamento continua `https://ml-vendas-teal.vercel.app/integracoes`.
 
 Depois de mudar as permissões, **reconecte** o ML na tela Integrações do painel, para o token novo valer com
