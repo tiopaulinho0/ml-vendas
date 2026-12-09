@@ -378,6 +378,84 @@ def criar_produto(conn, sku, nome, dep_id, qtd=0):
     return {"sku": sku, "nome": nome, "cor": cor, "a": a, "deposito": dep["nome"], "codigo": p["codigo"]}
 
 
+def _anuncios_com(conn, sku):
+    """Anúncios cuja composição usa o SKU."""
+    return [a for a in anuncios(conn) if any(c["sku"] == sku for c in a["comp"])]
+
+
+def _trocar_sku_json(txt, de, para):
+    lst = _j(txt, None)
+    if not isinstance(lst, list):
+        return txt, False
+    mudou = False
+    for c in lst:
+        if isinstance(c, dict) and c.get("sku") == de:
+            c["sku"], mudou = para, True
+    return json.dumps(lst), mudou
+
+
+def editar_produto(conn, sku, novo_sku, nome):
+    """Muda o nome e, se pedido, o SKU base. O SKU novo vale em prateleiras, composições, sugestões e histórico."""
+    sku = (sku or "").strip().upper()
+    novo_sku, nome = (novo_sku or sku).strip().upper(), (nome or "").strip()
+    if not re.fullmatch(r"[A-Z0-9-]{3,30}", novo_sku):
+        raise ErroEstoque("SKU: use de 3 a 30 letras, números ou hífen")
+    if not nome:
+        raise ErroEstoque("Dê um nome ao produto")
+    _travar(conn)
+    _produto(conn, sku)
+    if novo_sku != sku:
+        if _uma(conn, "SELECT sku FROM ep_produtos WHERE conta_id=? AND sku=?", (conn.conta, novo_sku)):
+            raise ErroEstoque("Esse SKU já existe")
+        conn.execute("UPDATE ep_produtos SET sku=?, nome=? WHERE conta_id=? AND sku=?", (novo_sku, nome, conn.conta, sku))
+        for t in ("ep_prateleiras", "ep_movimentos"):
+            conn.execute(f"UPDATE {t} SET sku=? WHERE conta_id=? AND sku=?", (novo_sku, conn.conta, sku))
+        for r in _linhas(conn, "SELECT chave, composicao, sugestao FROM ep_anuncios WHERE conta_id=?", (conn.conta,)):
+            comp, m1 = _trocar_sku_json(r["composicao"], sku, novo_sku)
+            sug, m2 = _trocar_sku_json(r["sugestao"], sku, novo_sku)
+            if m1 or m2:
+                conn.execute("UPDATE ep_anuncios SET composicao=?, sugestao=? WHERE conta_id=? AND chave=?",
+                             (comp if m1 else r["composicao"], sug if m2 else r["sugestao"], conn.conta, r["chave"]))
+        for t, k in (("ep_pedidos", "id"), ("ep_envios_full", "id")):
+            for r in _linhas(conn, f"SELECT {k}, picks FROM {t} WHERE conta_id=? AND picks IS NOT NULL", (conn.conta,)):
+                picks, m = _trocar_sku_json(r["picks"], sku, novo_sku)
+                if m:
+                    conn.execute(f"UPDATE {t} SET picks=? WHERE conta_id=? AND {k}=?", (picks, conn.conta, r[k]))
+        evento(conn, "produto", f"Produto {sku} agora é {novo_sku} · {nome}", {"sku": novo_sku, "antes": sku})
+    else:
+        conn.execute("UPDATE ep_produtos SET nome=? WHERE conta_id=? AND sku=?", (nome, conn.conta, sku))
+        evento(conn, "produto", f"Produto {sku} renomeado: {nome}", {"sku": sku})
+    conn.commit()
+    return {"sku": novo_sku, "nome": nome}
+
+
+def apagar_produto(conn, sku):
+    """Apaga o produto e as prateleiras dele. Só se nenhum anúncio importado usar o SKU na composição."""
+    sku = (sku or "").strip().upper()
+    _travar(conn)
+    _produto(conn, sku)
+    usam = _anuncios_com(conn, sku)
+    if usam:
+        nomes = ", ".join(a["chave"] for a in usam[:3]) + ("…" if len(usam) > 3 else "")
+        raise ErroEstoque(f"{sku} está em {len(usam)} anúncio(s) ({nomes}). Tire ele da composição antes de apagar")
+    for p in _linhas(conn, "SELECT deposito_id, codigo, saldo FROM ep_prateleiras WHERE conta_id=? AND sku=?",
+                     (conn.conta, sku)):
+        if int(p["saldo"]) > 0:
+            _mov(conn, "Exclusão", sku, endereco(p["deposito_id"], p["codigo"]), "Produto apagado", p["saldo"],
+                 "Produto apagado no app")
+    conn.execute("DELETE FROM ep_prateleiras WHERE conta_id=? AND sku=?", (conn.conta, sku))
+    conn.execute("DELETE FROM ep_produtos WHERE conta_id=? AND sku=?", (conn.conta, sku))
+    for r in _linhas(conn, "SELECT chave, sugestao FROM ep_anuncios WHERE conta_id=? AND sugestao IS NOT NULL", (conn.conta,)):
+        lst = _j(r["sugestao"], [])
+        if isinstance(lst, list) and any(isinstance(c, dict) and c.get("sku") == sku for c in lst):
+            resto = [c for c in lst if c.get("sku") != sku]
+            conn.execute("UPDATE ep_anuncios SET sugestao=?, confianca=? WHERE conta_id=? AND chave=?",
+                         (json.dumps(resto) if resto else None, "media" if resto else "baixa", conn.conta, r["chave"]))
+    evento(conn, "produto", f"Produto {sku} apagado", {"sku": sku})
+    conn.commit()
+    return {"sku": sku}
+
+
 def entrada(conn, sku, dep_id, qtd, ref="Lançada no app"):
     qtd = int(qtd or 0)
     if qtd <= 0:

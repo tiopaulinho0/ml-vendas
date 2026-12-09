@@ -505,3 +505,29 @@ def test_postgres(monkeypatch):
     e = ep.criar_envio_full(c, "MLB3", 1) if ep.vincular(c, "MLB3", [{"sku": "POTE-500", "u": 2}]) else None
     assert e["picks"][0]["q"] == 2
     assert ep.estado(c)["metricas"]["saude"] >= 0
+
+
+def test_editar_e_apagar_produto(conn):
+    d1, _ = _base(conn)
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}])
+    ep.criar_produto(conn, "TAMPA-X", "Tampa", d1["id"], 3)
+    # apagar bloqueado enquanto um anúncio usa o SKU
+    with pytest.raises(ep.ErroEstoque, match="MLB1"):
+        ep.apagar_produto(conn, "POTE-500")
+    # editar nome e SKU leva a troca para prateleira, composição e histórico
+    ep.editar_produto(conn, "POTE-500", "pote-500ml", "Pote 500 ml")
+    assert {p["sku"]: p["nome"] for p in ep.produtos(conn)}["POTE-500ML"] == "Pote 500 ml"
+    assert _anuncio(conn, "MLB1")["comp"] == [{"sku": "POTE-500ML", "u": 1}]
+    assert ep.saldos(conn)["POTE-500ML"] == 10
+    assert not ep._linhas(conn, "SELECT id FROM ep_movimentos WHERE sku='POTE-500'")
+    with pytest.raises(ep.ErroEstoque, match="já existe"):
+        ep.editar_produto(conn, "POTE-500ML", "TAMPA-X", "x")
+    ep.editar_produto(conn, "TAMPA-X", None, "Tampa azul")
+    assert {p["sku"]: p["nome"] for p in ep.produtos(conn)}["TAMPA-X"] == "Tampa azul"
+    # sem anúncio: apaga produto e prateleiras, registra a saída do saldo
+    ep.apagar_produto(conn, "TAMPA-X")
+    assert "TAMPA-X" not in {p["sku"] for p in ep.produtos(conn)}
+    assert not [p for p in ep.prateleiras(conn) if p["sku"] == "TAMPA-X"]
+    assert ep._linhas(conn, "SELECT tipo, qtd FROM ep_movimentos WHERE sku='TAMPA-X' ORDER BY id")[-1] == {"tipo": "Exclusão", "qtd": 3}
+    with pytest.raises(ep.ErroEstoque):
+        ep.apagar_produto(conn, "TAMPA-X")
