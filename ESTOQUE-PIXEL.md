@@ -7,7 +7,7 @@ Gerenciador de estoque com visual de jogo idle em pixel art, dentro do mesmo sit
 
 | Parte | Onde | Arquivo |
 |---|---|---|
-| Telas (as 7 abas do protótipo) | Vercel | `web/public/estoque/index.html` |
+| Telas (as 7 abas) | Vercel | `web/public/estoque/`: `index.html` (HTML), `estoque.css` e `js/` (`base.js` estado e servidor, `jogo.js` cena e avisos, `telas.js` ajudantes, um `aba-*.js` por aba, `principal.js` liga tudo; a ordem dos `<script>` importa) |
 | Recebe os avisos (webhooks) do ML | Vercel | `web/app/api/ml/notificacoes/route.ts` |
 | Regras de estoque | Render | `estoque.py` |
 | Conversa com o ML (anúncios, pedidos, perguntas, envio do disponível) | Render | `ml_estoque.py` |
