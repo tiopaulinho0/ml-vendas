@@ -28,9 +28,11 @@
     <div class="bar" id="depBar" style="margin:0 0 10px"></div>
     <div class="fig"><canvas id="cv" width="768" height="400" aria-label="Armazém em pixel art do depósito escolhido: porta do Mercado Livre à esquerda, mesa de NF, um corredor de prateleiras por letra de endereço com caixas conforme o saldo, mesa de expedição, rua com van e caminhão e galpão Full do Mercado Livre à direita"></canvas>
       <div class="armzoom" id="armZoom"><button data-z="1" aria-label="Aproximar">+</button><button data-z="-1" aria-label="Afastar">−</button><button data-z="fit" aria-label="Ver o galpão inteiro">⤢</button></div>
-      <div class="armtip" id="armTip" role="tooltip" hidden></div></div>
+      <div class="armtip" id="armTip" role="tooltip" hidden></div>
+      <div class="armpainel" id="armPainel" role="dialog" aria-label="Mexer na prateleira" hidden></div>
+      <div class="armaviso" id="armAviso" role="status" aria-live="polite" hidden></div></div>
     <div class="armedit" id="armEdit" hidden>
-      <p class="lab">Organizando: arraste corredores e mesas. Clique num corredor para dar nome à área. O estoque não muda.</p>
+      <p class="lab">Organizando: arraste corredores e mesas e clique num corredor para dar nome à área. Arraste uma prateleira para outro corredor (ou para a área tracejada, que vira um corredor novo) ou solte em cima de outra para trocar as duas: o endereço muda na hora e o saldo continua o mesmo.</p>
       <div class="bar" style="margin:0">
         <label class="lab" for="armModo">Arrumação</label><select id="armModo"><option value="grade">Grade (3 por linha)</option><option value="fila">Fila (um ao lado do outro)</option><option value="pilha">Pilha (um embaixo do outro)</option></select>
         <button type="button" id="armAuto" class="ghost">Voltar ao automático</button>
@@ -143,6 +145,7 @@
       <div><label for="cML">Mercado Livre (coleta)</label><input type="time" id="cML"></div>
       <p class="note">Usado só quando o Mercado Livre não informa o prazo de despacho do pedido. Pedidos feitos antes do horário vencem no mesmo dia; depois dele, no dia seguinte.</p></div>
     <div class="box"><h3>Alertas sonoros</h3><div id="sRows"></div><p class="note">Os alertas tocam em qualquer aba quando o som está ligado no topo. A escolha fica guardada neste navegador.</p></div>
+    <div class="box"><h3>Equipe do armazém</h3><p class="note" style="margin:0 0 8px">Escolha quem faz cada tarefa no armazém. Fica salvo na conta.</p><div id="avatares"></div></div>
     <div class="box"><h3>Checklist do score</h3><ul class="check" id="scoreList"></ul></div>
   </div>
 </section>

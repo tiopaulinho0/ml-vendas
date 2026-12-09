@@ -108,7 +108,8 @@ const SNDOF = {
 function aviso(tipo, txt, d) {
   const k = SNDOF[tipo];
   if (k && S.snd[k]?.on) beep(S.snd[k].t);
-  if (TOAST[tipo]) toast(txt);
+  // no armazém o aviso aparece como bilhete dentro da cena; nas outras abas, como toast
+  if (!(typeof bilhete === "function" && bilhete(tipo, txt)) && TOAST[tipo]) toast(txt);
   anim(tipo, d);
 }
 function animDados(e) {

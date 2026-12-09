@@ -1,5 +1,6 @@
 /* Aba Configurações: depósitos, conta do ML, limite de envio e alertas sonoros */
 function renderConfig() {
+  renderAvatares();
   const c = S.mlcfg.conta;
   $("#mkCards").innerHTML =
     `<div class="box"><h3>${chip("ml")} Mercado Livre</h3><p style="margin:0 0 8px">${S.conn.ml ? '<span class="okc">Conectado</span>' + (c ? " · conta " + esc(c.apelido) : "") + " · pedidos, perguntas e anúncios por aviso (webhook)" : '<span class="z">Desconectado</span> · a porta do armazém fica fechada'}</p>

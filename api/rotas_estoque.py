@@ -6,8 +6,9 @@ Todas exigem login, menos:
 - POST /api/ml/notificacoes: recebe avisos do ML direto neste servidor (alternativa ao site na Vercel).
 """
 import hmac
+import json
 import os
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -99,6 +100,19 @@ class Resposta(BaseModel):
 class Config(BaseModel):
     corte_ml: Optional[str] = Field(None, pattern=r"^(\d{2}:\d{2})?$")
     sync_ativo: Optional[bool] = None
+    avatares: Optional[Dict[str, int]] = None
+
+
+class Caixa(BaseModel):
+    deposito_id: int
+    sku: str
+    un: Optional[int] = None
+
+
+class Mover(BaseModel):
+    deposito_id: int
+    sku: str
+    codigo: str = Field(max_length=8)
 
 
 def montar(app, usuario, banco, cfg_ml):
@@ -155,6 +169,14 @@ def montar(app, usuario, banco, cfg_ml):
     @r.post("/depositos/{dep_id}/layout")
     def layout_deposito(dep_id: int, d: Layout, conn=Depends(con)):
         return _erro(lambda: {"layout": ep.salvar_layout(conn, dep_id, d.layout)})
+
+    @r.post("/prateleiras/caixa")
+    def caixa(d: Caixa, conn=Depends(con)):
+        return _erro(lambda: ep.unidades_por_caixa(conn, d.deposito_id, d.sku.upper(), d.un))
+
+    @r.post("/prateleiras/mover")
+    def mover(d: Mover, conn=Depends(con)):
+        return _erro(lambda: ep.mover_prateleira(conn, d.deposito_id, d.sku.upper(), d.codigo))
 
     @r.post("/produtos")
     def novo_produto(d: NovoProduto, conn=Depends(con)):
@@ -267,6 +289,11 @@ def montar(app, usuario, banco, cfg_ml):
     def salvar_config(d: Config, conn=Depends(con)):
         if d.corte_ml is not None:
             core.gravar_config(conn, "ep_corte_ml", d.corte_ml)
+        if d.avatares is not None:
+            papeis = {"nf", "sep", "exp", "rec", "full"}
+            if any(k not in papeis or not 1 <= v <= 6 for k, v in d.avatares.items()):
+                raise HTTPException(400, "Avatar inválido")
+            core.gravar_config(conn, "ep_avatares", json.dumps(d.avatares))
         if d.sync_ativo is not None:
             core.gravar_config(conn, "ep_sync_ativo", "1" if d.sync_ativo else "0")
             ep.evento(conn, "config", "Envio do disponível ao Mercado Livre " + ("ligado" if d.sync_ativo else "desligado"))

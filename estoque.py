@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import core
 
-VERSAO = 6
+VERSAO = 7
 BRT = timezone(timedelta(hours=-3))
 ETAPAS = ("venda", "nf", "sep", "env")
 ABERTAS = ("venda", "nf")          # reservam estoque
@@ -82,7 +82,8 @@ def _schema(pg):
 _COLUNAS_NOVAS = [("ep_anuncios", "inventory_id", "TEXT"), ("ep_envios_full", "recebido_qtd", "INTEGER"),
                   ("ep_envios_full", "inbound_id", "TEXT"), ("ep_anuncios", "up_id", "TEXT"),
                   ("ep_anuncios", "qtd_dep_ml", "INTEGER"), ("ep_anuncios", "vendidos", "INTEGER"),
-                  ("ep_anuncios", "dep_local", "TEXT"), ("ep_depositos", "layout", "TEXT")]
+                  ("ep_anuncios", "dep_local", "TEXT"), ("ep_depositos", "layout", "TEXT"),
+                  ("ep_prateleiras", "un_caixa", "INTEGER")]
 
 
 def garantir(conn):
@@ -194,7 +195,7 @@ def produtos(conn):
 
 
 def prateleiras(conn):
-    return _linhas(conn, "SELECT id, deposito_id, codigo, sku, saldo FROM ep_prateleiras WHERE conta_id=? "
+    return _linhas(conn, "SELECT id, deposito_id, codigo, sku, saldo, un_caixa FROM ep_prateleiras WHERE conta_id=? "
                          "ORDER BY deposito_id, codigo", (conn.conta,))
 
 
@@ -366,6 +367,47 @@ def salvar_layout(conn, dep_id, layout):
                  (json.dumps(limpo, ensure_ascii=False), conn.conta, int(d["id"])))
     conn.commit()
     return limpo
+
+
+def unidades_por_caixa(conn, dep_id, sku, un):
+    """Quantas unidades vale cada caixa desenhada na prateleira (só visual). None volta ao padrão (10)."""
+    if un is not None and not 1 <= int(un) <= 100_000:
+        raise ErroEstoque("Cada caixa vale de 1 a 100.000 unidades")
+    p = _prateleira_de(conn, _deposito(conn, dep_id)["id"], sku)
+    if not p:
+        raise ErroEstoque("Esse produto não tem prateleira nesse depósito")
+    conn.execute("UPDATE ep_prateleiras SET un_caixa=? WHERE id=?", (None if un is None else int(un), p["id"]))
+    conn.commit()
+    return {"sku": sku, "un_caixa": None if un is None else int(un)}
+
+
+_COD_RE = re.compile(r"^[A-Z]{1,3}-\d{2,3}$")
+
+
+def mover_prateleira(conn, dep_id, sku, codigo):
+    """Muda o endereço da prateleira do produto dentro do depósito (ex.: A-02 -> C-01). Se o endereço já
+    for de outro produto, os dois trocam de lugar. O saldo não muda; só o endereço."""
+    codigo = (codigo or "").strip().upper()
+    if not _COD_RE.match(codigo):
+        raise ErroEstoque("Endereço inválido: use letra, traço e número (ex.: C-01)")
+    _travar(conn)
+    dep = _deposito(conn, dep_id)
+    p = _prateleira_de(conn, dep["id"], sku)
+    if not p:
+        raise ErroEstoque("Esse produto não tem prateleira nesse depósito")
+    if p["codigo"] == codigo:
+        return {"de": codigo, "para": codigo, "troca": None}
+    outro = _uma(conn, "SELECT id, sku FROM ep_prateleiras WHERE conta_id=? AND deposito_id=? AND codigo=?",
+                 (conn.conta, dep["id"], codigo))
+    if outro:  # troca: passa por um código temporário por causa da regra de endereço único
+        conn.execute("UPDATE ep_prateleiras SET codigo=? WHERE id=?", ("~" + p["codigo"], outro["id"]))
+    conn.execute("UPDATE ep_prateleiras SET codigo=? WHERE id=?", (codigo, p["id"]))
+    if outro:
+        conn.execute("UPDATE ep_prateleiras SET codigo=? WHERE id=?", (p["codigo"], outro["id"]))
+    txt = f"{sku}: {dep['nome']} · {p['codigo']} → {codigo}" + (f" (trocou com {outro['sku']})" if outro else "")
+    evento(conn, "endereco", "Prateleira mudou de lugar: " + txt, {"sku": sku, "de": p["codigo"], "para": codigo})
+    conn.commit()
+    return {"de": p["codigo"], "para": codigo, "troca": outro["sku"] if outro else None}
 
 
 def _deposito(conn, dep_id):
@@ -1057,7 +1099,8 @@ def estado(conn):
         "anuncios": anuncs, "pedidos": pedidos, "envios_full": envios, "perguntas": perguntas,
         "movimentos": movs, "eventos": evs, "ultimo_evento": (ultimo or {}).get("m") or 0,
         "impacto": _j(config(conn, "ep_impacto"), None),
-        "config": {"corte_ml": config(conn, "ep_corte_ml", ""), "sync_ativo": sync_ativo(conn)},
+        "config": {"corte_ml": config(conn, "ep_corte_ml", ""), "sync_ativo": sync_ativo(conn),
+                   "avatares": _j(config(conn, "ep_avatares"), {}) or {}},
         "metricas": metricas(conn), "vendas_7d": vendas7,
     }
 

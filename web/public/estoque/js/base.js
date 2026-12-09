@@ -139,6 +139,8 @@ function aplicar(x) {
   for (const p of x.prateleiras) {
     (S.saldo[p.sku] = S.saldo[p.sku] || {})[p.deposito_id + "/" + p.codigo] = p.saldo;
   }
+  S.unCaixa = {};
+  for (const p of x.prateleiras) if (p.un_caixa) S.unCaixa[p.deposito_id + "/" + p.codigo] = p.un_caixa;
   S.livre = x.livres || {};
   S.reserva = x.reservas || {};
   S.listings = x.anuncios.map((a) => ({
@@ -218,6 +220,7 @@ function aplicar(x) {
   S.mlcfg = x.ml;
   S.cutoff = { ml: x.config.corte_ml || "" };
   S.syncOn = !!x.config.sync_ativo;
+  S.avatares = x.config.avatares || {};
   S.met = x.metricas;
   S.health = x.metricas.saude;
   S.streak = x.metricas.ofensiva;
