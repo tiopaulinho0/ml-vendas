@@ -91,7 +91,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pager{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:10px 0 2px;font-size:14px;caption-side:bottom}
 .vend{font-size:13px;color:var(--mute);white-space:nowrap}
 .z{color:var(--bad);font-weight:600}.lo{color:var(--warn);font-weight:600}.okc{color:var(--ok);font-weight:600}
-.form{display:grid;gap:12px}.two{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.form{display:grid;gap:12px}.form[hidden]{display:none}.two{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .comp{display:grid;grid-template-columns:minmax(0,1fr) 90px 44px;gap:8px;margin-bottom:8px}
 .msg{margin:0;font-size:14px;min-height:20px}.msg.e{color:var(--bad)}.msg.s{color:var(--ok)}
 .qc{display:grid;gap:8px;margin-bottom:14px}.qc q{font-size:17px;quotes:"“" "”"}.qc .ans{border-left:4px solid var(--ok);padding-left:10px;color:var(--mute)}
@@ -167,6 +167,10 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 <section class="view" id="v-estoque">
   <div class="head"><div><h2>Estoque por produto</h2><p>Cada prateleira guarda um produto só. Um produto pode ter prateleira em mais de um depósito, e o disponível dos anúncios soma todos os depósitos.</p></div></div>
   <div class="busca"><input id="bSku" type="search" placeholder="Buscar produto: SKU, nome ou anúncio" autocomplete="off" aria-label="Buscar produto"><p class="note" id="bSkuN"></p></div>
+  <form class="box form" id="fEdit" style="margin-bottom:18px" hidden><h3 id="edH">Editar produto</h3>
+    <div class="two"><div><label for="edSku">SKU base</label><input id="edSku" autocomplete="off"></div><div><label for="edNome">Nome</label><input id="edNome" autocomplete="off"></div></div>
+    <p class="note" style="margin:0">Trocar o SKU troca também nas prateleiras, nas composições dos anúncios e no histórico. O SKU do anúncio no Mercado Livre não muda. Para mexer no saldo use Entrada ou Acertar saldo.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button>Salvar</button><button type="button" class="ghost" id="edCancel">Cancelar</button></div><p class="msg" id="edMsg"></p></form>
   <div class="box tw rola"><table class="stack" id="tSkus"></table></div>
   <div class="grid" style="margin-top:18px">
     <form class="box form" id="fProd"><h3>Cadastrar produto</h3>
@@ -506,8 +510,8 @@ function renderPedidos(){const todos=[...new Map(S.orders.map(o=>[o.id+'|'+o.lid
 const useChips=sku=>usedBy(sku).map(l=>`<span class="chip ${l.ch}" title="${esc(l.tit)}">${esc(l.id)}${l.loc==='full'?' Full':l.loc==='misto'?' Full+dep':''}</span>`).join('')||'<span class="note" style="margin:0">nenhum anúncio</span>';
 function renderEstoque(){
  const vSku=sku=>usedBy(sku).reduce((t,l)=>t+l.vend*(l.comp.find(c=>c.sku===sku)?.u||1),0);const qs=qv('#bSku'),achados=S.skus.filter(s=>casa(qs,s.sku,s.nome,...usedBy(s.sku).flatMap(l=>[l.id,l.tit])));nRes('#bSkuN',achados.length,S.skus.length);const pk=pag('skus',[...achados].sort((a,b)=>vSku(b.sku)-vSku(a.sku)||a.sku.localeCompare(b.sku,'pt-BR',{numeric:true})),12,1);
- $('#tSkus').innerHTML=S.skus.length?`${pk.nav}<thead><tr><th>Produto</th><th>Prateleiras</th><th class="n">No depósito</th><th class="n">Reservado</th><th class="n">Livre</th><th class="n">No Full (em anúncios)</th><th>Usado nos anúncios</th></tr></thead><tbody>${pk.rows.map(s=>{const tot=qtyIn(s.sku),r=reserved(s.sku),f=tot-r;
-  return`<tr><td><b class="px" style="border-left:6px solid ${s.col};padding-left:6px">${esc(s.sku)}</b><br><span class="note" style="margin:0">${esc(s.nome)}</span></td><td>${S.addrs.filter(a=>S.saldo[s.sku]?.[a]!==undefined).map(a=>esc(where(a))+': '+S.saldo[s.sku][a]).join('<br>')||'–'}</td><td class="n">${tot}</td><td class="n">${r||''}</td><td class="n ${f<=0?'z':f<6?'lo':''}">${f}</td><td class="n">${inFull(s.sku)||''}</td><td><div class="uses">${useChips(s.sku)}</div></td></tr>`}).join('')}</tbody>`:'<tbody><tr><td>Nenhum produto ainda. '+(S.deps.length?'Cadastre o primeiro abaixo.':'Crie um depósito em <a href="#configuracoes">Configurações</a> e depois cadastre os produtos aqui.')+'</td></tr></tbody>';
+ $('#tSkus').innerHTML=S.skus.length?`${pk.nav}<thead><tr><th>Produto</th><th>Prateleiras</th><th class="n">No depósito</th><th class="n">Reservado</th><th class="n">Livre</th><th class="n">No Full (em anúncios)</th><th>Usado nos anúncios</th><th></th></tr></thead><tbody>${pk.rows.map(s=>{const tot=qtyIn(s.sku),r=reserved(s.sku),f=tot-r;
+  return`<tr><td><b class="px" style="border-left:6px solid ${s.col};padding-left:6px">${esc(s.sku)}</b><br><span class="note" style="margin:0">${esc(s.nome)}</span></td><td>${S.addrs.filter(a=>S.saldo[s.sku]?.[a]!==undefined).map(a=>esc(where(a))+': '+S.saldo[s.sku][a]).join('<br>')||'–'}</td><td class="n">${tot}</td><td class="n">${r||''}</td><td class="n ${f<=0?'z':f<6?'lo':''}">${f}</td><td class="n">${inFull(s.sku)||''}</td><td><div class="uses">${useChips(s.sku)}</div></td><td><div class="acts" style="display:flex;gap:6px;flex-wrap:wrap"><button class="ghost sm" data-edp="${esc(s.sku)}">Editar</button>${(n=>`<button class="ghost sm" data-del="${esc(s.sku)}"${n?` disabled title="Está em ${n} anúncio(s). Tire ele da composição antes de apagar"`:' title="Apaga o produto e as prateleiras dele"'}>Apagar</button>`)(usedBy(s.sku).length)}</div></td></tr>`}).join('')}</tbody>`:'<tbody><tr><td>Nenhum produto ainda. '+(S.deps.length?'Cadastre o primeiro abaixo.':'Crie um depósito em <a href="#configuracoes">Configurações</a> e depois cadastre os produtos aqui.')+'</td></tr></tbody>';
  $('#tShelf').innerHTML=`<thead><tr><th>Depósito</th><th>Prateleira</th><th>Produto</th><th class="n">Unidades</th></tr></thead><tbody>${S.addrs.map(a=>{const k=skuAt(a);return`<tr><td>${esc(DEP(depOf(a))?.nome)}</td><td><b class="px">${esc(codeOf(a))}</b></td><td>${k?`<b style="border-left:6px solid ${k.col};padding-left:6px">${esc(k.sku)}</b> · ${esc(k.nome)}`:'<span class="note" style="margin:0">vazia</span>'}</td><td class="n">${k?S.saldo[k.sku][a]:''}</td></tr>`}).join('')}</tbody>`;
  const f=$('#hSku').value,ms=S.moves.filter(m=>!f||m.sku===f).slice(0,30);
  $('#tMov').innerHTML=`<thead><tr><th>Quando</th><th>Tipo</th><th>SKU</th><th>De</th><th>Para</th><th class="n">Qtd</th><th>Referência</th></tr></thead><tbody>${ms.map(m=>`<tr><td>${quando(m.T)}</td><td>${esc(m.tipo)}</td><td>${esc(m.sku)}</td><td>${esc(where(m.de))}</td><td>${esc(where(m.para))}</td><td class="n">${m.q}</td><td>${esc(m.ref)}</td></tr>`).join('')}</tbody>`}
@@ -600,6 +604,15 @@ $('#npSave').onclick=async()=>{if(!S.deps.length)return msg('#npMsg','Crie um de
   await tick();compRow({sku:r.sku,u});preview();$('#npSku').value='';$('#npNome').value='';$('#npQ').value=0;$('#npU').value=1;npShow(false);msg('#lMsg',`${r.sku} criado em ${r.deposito} · ${r.codigo} e adicionado à composição. Confira e salve`,1)}
  catch(e){msg('#npMsg',e.message)}};
 $('#hSku').onchange=renderEstoque;
+let edSku=null;
+function edShow(sku){const p=sku&&S.skus.find(x=>x.sku===sku);edSku=p?p.sku:null;$('#fEdit').hidden=!p;$('#edMsg').textContent='';if(!p)return;$('#edH').textContent='Editar produto '+p.sku;$('#edSku').value=p.sku;$('#edNome').value=p.nome;$('#fEdit').scrollIntoView({block:'nearest'});$('#edNome').focus()}
+$('#edCancel').onclick=()=>edShow(null);
+$('#fEdit').onsubmit=e=>{e.preventDefault();if(!edSku)return;const de=edSku,novo=$('#edSku').value.trim().toUpperCase();
+ acao(()=>api('/api/estoque/produtos/editar',{sku:de,novo_sku:novo,nome:$('#edNome').value}),null,'#edMsg').then(r=>{if(r){edShow(null);toast(r.sku!==de?`${de} agora é ${r.sku}`:`${r.sku} atualizado`)}})};
+$('#tSkus').addEventListener('click',e=>{const ed=e.target.closest('[data-edp]');if(ed)return edShow(ed.dataset.edp);
+ const b=e.target.closest('[data-del]');if(!b||b.disabled)return;const sku=b.dataset.del;
+ if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Confirmar: apagar '+sku;setTimeout(()=>{if(b.isConnected){delete b.dataset.ok;b.textContent='Apagar'}},6000);return}
+ b.disabled=true;acao(()=>api('/api/estoque/produtos/apagar',{sku}),null).then(r=>{if(r){if(edSku===sku)edShow(null);toast(sku+' apagado')}else b.disabled=false})});
 $('#v-anuncios').addEventListener('click',e=>{const ed=e.target.closest('[data-ed]');if(ed)return editForm(ed.dataset.ed);const np=e.target.closest('[data-np]');if(np){const l=L(np.dataset.np);editForm(l.id);if(!l.sug?.length){$('#lComp').innerHTML='';$('#lMsg').textContent=''}preview();return npShow(true,l.tit,l.skuMl)}
  const ds=e.target.closest('[data-desc]');if(ds){ds.disabled=true;if(editing===ds.dataset.desc)newForm();return acao(()=>api('/api/estoque/anuncios/descartar',{chave:ds.dataset.desc}),null).then(r=>{if(r){S.listings=S.listings.filter(l=>l.id!==ds.dataset.desc);render();toast(ds.dataset.desc+' descartado. Ele volta na próxima importação')}})}
  const ac=e.target.closest('[data-acc]');if(ac){const l=L(ac.dataset.acc);ac.disabled=true;acao(()=>api('/api/estoque/anuncios/vincular',{chave:l.id,comp:l.sug}),null)}});

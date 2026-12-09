@@ -30,6 +30,16 @@ class NovoProduto(BaseModel):
     qtd: int = Field(0, ge=0, le=1_000_000)
 
 
+class EdicaoProduto(BaseModel):
+    sku: str
+    novo_sku: Optional[str] = Field(None, max_length=30)
+    nome: str = Field(max_length=120)
+
+
+class ApagarProduto(BaseModel):
+    sku: str
+
+
 class Entrada(BaseModel):
     sku: str
     deposito_id: int
@@ -141,6 +151,16 @@ def montar(app, usuario, banco, cfg_ml):
     @r.post("/produtos")
     def novo_produto(d: NovoProduto, conn=Depends(con)):
         res = _erro(lambda: ep.criar_produto(conn, d.sku, d.nome, d.deposito_id, d.qtd))
+        return {**res, "sync": _depois(conn)}
+
+    @r.post("/produtos/editar")
+    def editar_produto(d: EdicaoProduto, conn=Depends(con)):
+        res = _erro(lambda: ep.editar_produto(conn, d.sku, d.novo_sku, d.nome))
+        return {**res, "sync": _depois(conn)}
+
+    @r.post("/produtos/apagar")
+    def apagar_produto(d: ApagarProduto, conn=Depends(con)):
+        res = _erro(lambda: ep.apagar_produto(conn, d.sku))
         return {**res, "sync": _depois(conn)}
 
     @r.post("/entrada")
