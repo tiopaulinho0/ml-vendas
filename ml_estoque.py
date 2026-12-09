@@ -59,54 +59,84 @@ def _saldo_inventario(cli, inv):
     return int(r["available_quantity"]) if r and r.get("available_quantity") is not None else None
 
 
-def _estoque_full(cli, up_id):
-    """Saldo no Full (centro de distribuição do ML) de um user_product. None se o produto não tem estoque no Full
-    ou se o ML não respondeu. Resposta do ML: {"locations": [{"type": "meli_facility", "quantity": 5}, ...]}."""
+def _locais(cli, up_id):
+    """Estoque do user_product por local: {"full": qtd no centro do ML ou None, "dep": qtd no endereço do vendedor
+    ou None}. None se o ML não respondeu. Resposta do ML: {"locations": [{"type": "meli_facility", "quantity": 5},
+    {"type": "selling_address", "quantity": 9}]}."""
     if not cli or not up_id:
         return None
     try:
         r = _get_ou_none(cli, f"/user-products/{up_id}/stock")
     except ErroML:
         return None
-    locs = [x for x in (r or {}).get("locations") or [] if x.get("type") == "meli_facility"]
-    return sum(int(x.get("quantity") or 0) for x in locs) if locs else None
+    if not r or not isinstance(r.get("locations"), list):
+        return None
+    full = [x for x in r["locations"] if x.get("type") == "meli_facility"]
+    dep = [x for x in r["locations"] if x.get("type") != "meli_facility"]
+    soma = lambda xs: sum(int(x.get("quantity") or 0) for x in xs) if xs else None  # noqa: E731
+    return {"full": soma(full), "dep": soma(dep)}
 
 
 def item_para_anuncios(item, cli=None):
     """Um item do ML vira um anúncio no app; se tiver variações, cada variação vira um anúncio próprio
     (cada uma tem o seu disponível no ML).
 
-    O anúncio é do Full quando o ML diz que a logística é fulfillment, quando ele tem inventory_id (código do
-    estoque no centro do ML) ou quando o estoque do user_product tem um local do tipo meli_facility. No Full a
-    quantidade é a que está no centro do ML; ela só muda pelo próprio ML (Envio Full recebido, vendas)."""
-    full_item = ((item.get("shipping") or {}).get("logistic_type") == "fulfillment") or bool(item.get("inventory_id"))
+    A origem vem do estoque do user_product no ML: local meli_facility = Full, selling_address = depósito do
+    vendedor; com os dois, o anúncio é 'misto' (vende pelo Full e pelo depósito). Se o ML não informar os locais,
+    vale a logística do item (fulfillment = Full; com a tag self_service_in, Full + Flex = misto). O saldo do Full
+    é sempre o do ML (/inventories/{id}/stock/fulfillment ou o local meli_facility)."""
+    ship = item.get("shipping") or {}
+    full_item = ship.get("logistic_type") == "fulfillment"
+    flex = "self_service_in" in (ship.get("tags") or []) or "self_service_in" in (item.get("tags") or [])
     base = {"item_id": item["id"], "titulo": item.get("title") or item["id"],
             "status": item.get("status"), "permalink": item.get("permalink"),
             "thumbnail": (item.get("secure_thumbnail") or item.get("thumbnail") or "").replace("http://", "https://", 1)}
 
-    def origem_qtd(obj, qtd):
+    def origem(obj, qtd):
         inv = obj.get("inventory_id") or (None if obj is item else item.get("inventory_id"))
-        no_full = _saldo_inventario(cli, inv)
-        if no_full is None:
-            no_full = _estoque_full(cli, obj.get("user_product_id") or item.get("user_product_id"))
-        if no_full is not None:
-            return "full", no_full, inv
-        if full_item or inv:
-            return "full", qtd, inv
-        return "dep", qtd, inv
+        up = obj.get("user_product_id") or (None if obj is item else item.get("user_product_id"))
+        loc = _locais(cli, up)
+        if loc and (loc["full"] is not None or loc["dep"] is not None):
+            tem_full, tem_dep = loc["full"] is not None, loc["dep"] is not None
+            o = "misto" if tem_full and tem_dep else "full" if tem_full else "dep"
+            q_full = _saldo_inventario(cli, inv) if tem_full else None
+            q_full = loc["full"] if q_full is None else q_full
+            return {"origem": o, "qtd_ml": q_full if tem_full else loc["dep"], "qtd_dep_ml": loc["dep"],
+                    "inventory_id": inv, "up_id": up}
+        if full_item:
+            q_full = _saldo_inventario(cli, inv)
+            return {"origem": "misto" if flex else "full", "qtd_ml": qtd if q_full is None else q_full,
+                    "qtd_dep_ml": None, "inventory_id": inv, "up_id": up}
+        return {"origem": "dep", "qtd_ml": qtd, "qtd_dep_ml": qtd, "inventory_id": inv, "up_id": up}
 
     vs = item.get("variations") or []
     if not vs:
-        o, q, inv = origem_qtd(item, item.get("available_quantity"))
-        return [{**base, "origem": o, "inventory_id": inv, "chave": item["id"], "variacao_id": "", "variacao_nome": None,
-                 "sku_ml": _sku_de(item), "qtd_ml": q}]
+        return [{**base, **origem(item, item.get("available_quantity")), "vendidos": item.get("sold_quantity"),
+                 "chave": item["id"], "variacao_id": "",
+                 "variacao_nome": None, "sku_ml": _sku_de(item)}]
     out = []
     for v in vs:
         nome = " / ".join(str(a.get("value_name")) for a in v.get("attribute_combinations") or [] if a.get("value_name"))
-        o, q, inv = origem_qtd(v, v.get("available_quantity"))
-        out.append({**base, "origem": o, "inventory_id": inv, "chave": f"{item['id']}-{v['id']}", "variacao_id": str(v["id"]),
-                    "variacao_nome": nome or None, "sku_ml": _sku_de(v) or _sku_de(item), "qtd_ml": q})
+        out.append({**base, **origem(v, v.get("available_quantity")), "vendidos": v.get("sold_quantity"),
+                    "chave": f"{item['id']}-{v['id']}",
+                    "variacao_id": str(v["id"]), "variacao_nome": nome or None, "sku_ml": _sku_de(v) or _sku_de(item)})
     return out
+
+
+def diagnostico_item(conn, cfg, item_id):
+    cli = ml_api.Cliente(conn, cfg)
+    item = _get_ou_none(cli, f"/items/{item_id}", {"include_attributes": "all"}) or {}
+
+    def resumo(o):
+        up, inv = o.get("user_product_id"), o.get("inventory_id")
+        return {"id": o.get("id"), "available_quantity": o.get("available_quantity"), "user_product_id": up,
+                "inventory_id": inv,
+                "locais": _get_ou_none(cli, f"/user-products/{up}/stock") if up else None,
+                "full": _get_ou_none(cli, f"/inventories/{inv}/stock/fulfillment") if inv else None}
+    return {"item": {**resumo(item), "logistic_type": (item.get("shipping") or {}).get("logistic_type"),
+                     "shipping_tags": (item.get("shipping") or {}).get("tags"), "tags": item.get("tags")},
+            "variacoes": [resumo(v) for v in item.get("variations") or []],
+            "no_app": item_para_anuncios(item, cli) if item else []}
 
 
 def _gravar_item(conn, item, origem_evento=None, cli=None):
@@ -262,10 +292,8 @@ def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=
         if not ep._uma(conn, "SELECT chave FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave)):
             atualizar_item(conn, cfg, item["id"], origem, cli)
         a = ep._uma(conn, "SELECT origem FROM ep_anuncios WHERE conta_id=? AND chave=?", (conn.conta, chave))
-        full = (ship or {}).get("logistic_type") == "fulfillment" or (a or {}).get("origem") == "full"
-        if full and a and a["origem"] != "full":
-            # o ML despachou do Full: o anúncio é do Full, mesmo que o cadastro do item não tenha dito
-            ep.marcar_full(conn, chave)
+        # venda pelo Full: o ML separa e envia; não mexe no depósito. Sem o envio, vale a origem do anúncio
+        full = (ship or {}).get("logistic_type") == "fulfillment" if ship else (a or {}).get("origem") == "full"
         novos += ep.gravar_pedido(conn, {
             "id": str(order["id"]), "chave": chave, "qtd": int(it.get("quantity") or 1), "titulo": item.get("title"),
             "criado_em": criado, "full_ml": full, "ml_status": order.get("status"), "envio_id": str(sid) if sid else None,
@@ -357,11 +385,30 @@ def enviar_disponivel(conn, cfg, limite=MAX_ENVIOS_POR_VEZ):
     if not cfg or not ep.sync_ativo(conn) or not ml_api.tokens(conn):
         return {"enviados": [], "erros": [], "faltam": 0}
     pend = ep.pendentes_envio(conn)
-    por_item = {}
-    for a in pend:
-        por_item.setdefault(a["item_id"], []).append(a)
     cli = ml_api.Cliente(conn, cfg)
     enviados, erros, feitos = [], [], 0
+    # anúncio misto (Full + depósito): só a parte do depósito, no local selling_address do user_product
+    for a in [x for x in pend if x["origem"] == "misto"]:
+        if feitos >= limite:
+            break
+        feitos += 1
+        try:
+            if not a.get("up_id"):
+                raise ErroML("anúncio sem user_product_id no ML; importe os anúncios de novo")
+            _, versao = cli.get_versao(f"/user-products/{a['up_id']}/stock")
+            cli.put(f"/user-products/{a['up_id']}/stock/type/selling_address", {"quantity": int(a["calculado"])},
+                    headers={"x-version": str(versao)} if versao else None)
+            conn.execute("UPDATE ep_anuncios SET enviado=?, enviado_em=?, erro_envio=NULL, qtd_dep_ml=? WHERE conta_id=? "
+                         "AND chave=?", (a["calculado"], ep.agora(), a["calculado"], conn.conta, a["chave"]))
+            enviados.append(f"{a['chave']} = {a['calculado']} no depósito")
+        except ErroML as e:
+            conn.execute("UPDATE ep_anuncios SET erro_envio=? WHERE conta_id=? AND chave=?", (str(e)[:300], conn.conta, a["chave"]))
+            erros.append(a["chave"])
+        conn.commit()
+    por_item = {}
+    for a in pend:
+        if a["origem"] == "dep":
+            por_item.setdefault(a["item_id"], []).append(a)
     todos = {a["chave"]: a for a in ep.anuncios(conn)}
     for item_id, lista in por_item.items():
         if feitos >= limite:
@@ -373,14 +420,16 @@ def enviar_disponivel(conn, cfg, limite=MAX_ENVIOS_POR_VEZ):
                 vs = []
                 for v in item.get("variations") or []:
                     a = todos.get(f"{item_id}-{v['id']}")
-                    q = a["calculado"] if a and a["comp"] and a["calculado"] is not None else v.get("available_quantity", 0)
+                    q = (a["calculado"] if a and a["comp"] and a["origem"] == "dep" and a["calculado"] is not None
+                         else v.get("available_quantity", 0))
                     vs.append({"id": v["id"], "available_quantity": int(q)})
                 cli.put(f"/items/{item_id}", {"variations": vs})
             else:
                 cli.put(f"/items/{item_id}", {"available_quantity": int(lista[0]["calculado"])})
             for a in lista:
-                conn.execute("UPDATE ep_anuncios SET enviado=?, enviado_em=?, erro_envio=NULL, qtd_ml=? WHERE conta_id=? "
-                             "AND chave=?", (a["calculado"], ep.agora(), a["calculado"], conn.conta, a["chave"]))
+                conn.execute("UPDATE ep_anuncios SET enviado=?, enviado_em=?, erro_envio=NULL, qtd_ml=?, qtd_dep_ml=? "
+                             "WHERE conta_id=? AND chave=?",
+                             (a["calculado"], ep.agora(), a["calculado"], a["calculado"], conn.conta, a["chave"]))
                 enviados.append(f"{a['chave']} = {a['calculado']}")
         except ErroML as e:
             for a in lista:
@@ -555,7 +604,7 @@ def conferir_full(conn, cfg, cli=None):
     registrou no centro dele (com a quantidade que o ML contou)."""
     cli = cli or ml_api.Cliente(conn, cfg)
     seller = _seller(conn, cfg)
-    anuncs = {a["chave"]: a for a in ep.anuncios(conn) if a["origem"] == "full"}
+    anuncs = {a["chave"]: a for a in ep.anuncios(conn) if ep.no_full(a)}
     for a in anuncs.values():
         q = _saldo_inventario(cli, a.get("inventory_id"))
         if q is not None and q != a.get("qtd_ml"):

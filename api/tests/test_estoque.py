@@ -66,7 +66,12 @@ class _MLFalso:
             raise ml_api.ErroML(f"Erro 404 em {caminho}: not_found")
         return copy.deepcopy(self.dados[caminho])
 
+    def get_versao(self, caminho):
+        return self.get(caminho), "7"
+
     def put(self, caminho, corpo, headers=None):
+        if caminho.startswith("/user-products/"):
+            assert headers == {"x-version": "7"}
         type(self).puts.append((caminho, corpo))
         return {}
 
@@ -239,30 +244,46 @@ def test_descartar_restante(conn):
     assert len(ep.anuncios(conn)) == 5
 
 
-def test_full_vem_do_ml(conn):
-    # MLB1 tem estoque no centro do ML (user_product com meli_facility), embora a logística não diga Full;
-    # MLB2 tem inventory_id. A quantidade do Full é a do centro do ML, não a soma com o depósito.
+def test_origem_vem_dos_locais_do_ml(conn):
+    # MLB1: locais do user_product com Full e depósito = misto; MLB2: só inventory_id antigo, logística normal = depósito;
+    # MLB3: logística fulfillment sem locais = Full
+    _MLFalso.dados["/items/MLB1"]["user_product_id"] = "UP1"
+    _MLFalso.dados["/items/MLB1"]["inventory_id"] = "INV1"
+    _MLFalso.dados["/user-products/UP1/stock"] = {"locations": [{"type": "selling_address", "quantity": 3},
+                                                                {"type": "meli_facility", "quantity": 11}]}
+    _MLFalso.dados["/inventories/INV1/stock/fulfillment"] = {"available_quantity": 10}
+    _MLFalso.dados["/items/MLB2"]["inventory_id"] = "INV2"
+    _base(conn)
+    a1, a2, a3 = _anuncio(conn, "MLB1"), _anuncio(conn, "MLB2"), _anuncio(conn, "MLB3")
+    assert (a1["origem"], a1["qtd_ml"], a1["qtd_dep_ml"], a1["up_id"]) == ("misto", 10, 3, "UP1")
+    assert a2["origem"] == "dep"
+    assert (a3["origem"], a3["qtd_ml"]) == ("full", 7)
+    # a origem não se escolhe no app
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}], "dep")
+    a1 = _anuncio(conn, "MLB1")
+    assert a1["origem"] == "misto"
+    livre = ep.livres(conn)
+    assert ep.disponivel(a1, livre) == 20 and ep.a_enviar(a1, livre) == 10  # 10 no Full + 10 do depósito
+
+
+def test_misto_envia_so_o_deposito(conn):
     _MLFalso.dados["/items/MLB1"]["user_product_id"] = "UP1"
     _MLFalso.dados["/user-products/UP1/stock"] = {"locations": [{"type": "selling_address", "quantity": 3},
                                                                 {"type": "meli_facility", "quantity": 11}]}
-    _MLFalso.dados["/items/MLB2"]["inventory_id"] = "INV2"
     _base(conn)
-    a1, a2, a3 = _anuncio(conn, "MLB1"), _anuncio(conn, "MLB2"), _anuncio(conn, "MLB4-41")
-    assert (a1["origem"], a1["qtd_ml"]) == ("full", 11)
-    assert (a2["origem"], a2["qtd_ml"]) == ("full", 1)
-    assert a3["origem"] == "dep"
-    # a origem não se escolhe no app
-    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}], "dep")
-    assert _anuncio(conn, "MLB1")["origem"] == "full"
-
-
-def test_venda_pelo_full_marca_anuncio(conn):
-    _base(conn)
-    _pedido(5, "MLB4", var=41, ship={"status": "ready_to_ship", "logistic_type": "fulfillment"})
-    mle.processar_pedido(conn, CFG, 5)
-    assert _anuncio(conn, "MLB4-41")["origem"] == "full"
-    mle.importar_anuncios(conn, CFG)  # o item não diz Full, mas a venda saiu do Full: continua Full
-    assert _anuncio(conn, "MLB4-41")["origem"] == "full"
+    ep.vincular(conn, "MLB1", [{"sku": "POTE-500", "u": 1}])
+    core.gravar_config(conn, "ep_sync_ativo", "1")
+    # venda pelo depósito reserva; venda pelo Full não mexe no depósito
+    _pedido(11, "MLB1", ship={"status": "handling", "logistic_type": "cross_docking"})
+    _pedido(12, "MLB1", ship={"status": "ready_to_ship", "logistic_type": "fulfillment"})
+    mle.processar_pedido(conn, CFG, 11)
+    mle.processar_pedido(conn, CFG, 12)
+    assert ep._uma(conn, "SELECT full_ml FROM ep_pedidos WHERE id='12'")["full_ml"] == 1
+    r = mle.depois(conn, CFG)
+    assert r["erros"] == []
+    assert ("/user-products/UP1/stock/type/selling_address", {"quantity": 9}) in _MLFalso.puts
+    assert not any(c == "/items/MLB1" for c, _ in _MLFalso.puts)
+    assert _anuncio(conn, "MLB1")["qtd_dep_ml"] == 9
 
 
 def test_variacoes_enviam_todas(conn):

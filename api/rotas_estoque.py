@@ -196,6 +196,14 @@ def montar(app, usuario, banco, cfg_ml):
         res = _erro(lambda: mle.novidades(conn, cfg))
         return {**res, "sync": _depois(conn)}
 
+    @r.get("/diagnostico/item/{item_id}")
+    def diagnostico(item_id: str, conn=Depends(con)):
+        """Mostra o que o ML informa de um anúncio (logística, locais de estoque, Full), para conferir a origem."""
+        cfg = cfg_ml()
+        if not cfg or not ml_api.tokens(conn):
+            raise HTTPException(409, "Conecte o Mercado Livre na tela Integrações do painel primeiro.")
+        return _erro(lambda: mle.diagnostico_item(conn, cfg, item_id))
+
     @r.post("/pedidos/etapa")
     def etapa(d: Etapa, conn=Depends(con)):
         _erro(lambda: ep.mudar_etapa(conn, d.id, d.etapa))
@@ -233,7 +241,8 @@ def montar(app, usuario, banco, cfg_ml):
     def previa(conn=Depends(con)):
         ep.recalcular(conn)
         conn.commit()
-        return [{"chave": a["chave"], "titulo": a["titulo"], "no_ml": a["qtd_ml"], "vai_enviar": a["calculado"]}
+        return [{"chave": a["chave"], "titulo": a["titulo"] + (" (parte do depósito)" if a["origem"] == "misto" else ""),
+                 "no_ml": a["qtd_dep_ml"] if a["origem"] == "misto" else a["qtd_ml"], "vai_enviar": a["calculado"]}
                 for a in ep.pendentes_envio(conn)]
 
     @r.post("/enviar")

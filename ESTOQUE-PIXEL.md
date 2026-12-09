@@ -21,8 +21,11 @@ Regras:
 - **Disponível** do anúncio = menor `floor(livre do SKU ÷ unidades por venda)`, somando todos os depósitos.
   Livre = saldo nas prateleiras − unidades reservadas por pedidos ainda não separados.
 - Anúncio **Full**: o disponível é o que o próprio ML informa (o app não mexe). O app só tira do depósito o
-  que vai para o Full (aba Envio Full). Se é Full ou depósito vem do ML (logística fulfillment, inventory_id,
-  estoque do user_product no centro do ML ou venda despachada pelo Full); não se escolhe no app.
+  que vai para o Full (aba Envio Full). A origem vem do ML (locais do estoque do user_product: meli_facility =
+  Full, selling_address = depósito); não se escolhe no app.
+- Anúncio **Full + depósito** (misto): disponível = saldo do Full (ML) + parte do depósito (calculada). O app só
+  envia ao ML a parte do depósito (`PUT /user-products/{id}/stock/type/selling_address`, com `x-version`).
+- Conferir um anúncio: `GET /api/estoque/diagnostico/item/MLB123` mostra logística, locais e saldo do Full.
 - **Pedido**: venda (reserva) → aguardando NF → em separação (baixa da prateleira, a mais cheia primeiro) →
   enviado. As etapas andam sozinhas com o status do envio no ML (`invoice_pending` = aguardando NF, etiqueta
   pronta = separação, `shipped` = enviado); os botões da aba Pedidos servem para quando quiser adiantar.
