@@ -146,7 +146,7 @@ def test_disponivel_reserva_baixa_e_envio(conn):
     r = mle.depois(conn, CFG, {"tipo": "venda"})
     assert {m["chave"]: m["depois"] for m in r["mudancas"]} == {"MLB1": 8, "MLB2": 4}
     o = ep._uma(conn, "SELECT * FROM ep_pedidos WHERE id='1'")
-    assert o["etapa"] == "venda" and o["limite_em"] == "2030-01-02T03:00:00Z"
+    assert o["etapa"] == "venda" and o["limite_em"] == "2030-01-03T02:59:00Z"  # só a data conta: até 23:59
     assert ep.saldos(conn)["POTE-500"] == 10  # só reservado
 
     # ligar o envio manda tudo ao ML
@@ -325,6 +325,21 @@ def test_full_recebimento_pelo_ml(conn):
     assert any(ev["tipo"] == "falta" for ev in ep._linhas(conn, "SELECT tipo FROM ep_eventos"))
     # o mesmo recebimento não é usado de novo para o segundo envio
     assert mle.conferir_full(conn, CFG)["recebidos"] == 0
+
+
+def test_prazo_de_envio_vem_do_lead_time(conn):
+    _base(conn)
+    core.gravar_config(conn, "ep_corte_ml", "13:00")
+    # formato novo do /shipments: o prazo só vem em /shipments/{id}/lead_time
+    _pedido(8, "MLB1", ship={"status": "ready_to_ship", "substatus": "invoice_pending", "logistic": {"type": "drop_off"}})
+    _MLFalso.dados["/shipments/7008/lead_time"] = {"estimated_handling_limit": {"date": "2030-01-03T00:00:00.000-03:00"}}
+    mle.processar_pedido(conn, CFG, 8)
+    o = ep._uma(conn, "SELECT etapa, limite_em FROM ep_pedidos WHERE id='8'")
+    assert o == {"etapa": "nf", "limite_em": "2030-01-03T16:00:00Z"}  # meia-noite vira o horário de coleta
+    # prazo com horário: usa como veio, e corrige pedido já gravado
+    _MLFalso.dados["/shipments/7008/lead_time"] = {"estimated_handling_limit": {"date": "2030-01-04T15:30:00.000-03:00"}}
+    assert mle.revisar_abertos(conn, CFG) == 1
+    assert ep._uma(conn, "SELECT limite_em FROM ep_pedidos WHERE id='8'")["limite_em"] == "2030-01-04T18:30:00Z"
 
 
 def test_perguntas(conn):

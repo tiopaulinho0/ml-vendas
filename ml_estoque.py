@@ -197,20 +197,40 @@ def etapa_do_pedido(order, ship):
     return "venda"
 
 
-def _limite(ship):
-    if not ship:
-        return None
+def _data_limite(ship):
     for caminho in (("shipping_option", "estimated_handling_limit", "date"),
-                    ("lead_time", "estimated_handling_limit", "date")):
+                    ("lead_time", "estimated_handling_limit", "date"), ("estimated_handling_limit", "date")):
         v = ship
         for k in caminho:
             v = (v or {}).get(k) if isinstance(v, dict) else None
         if v:
-            try:
-                return ep.iso(v)
-            except ValueError:
-                pass
+            return v
     return None
+
+
+def _limite(conn, cli, ship, sid):
+    """Prazo de despacho que o ML dá ao vendedor (estimated_handling_limit). No formato novo do /shipments ele só
+    vem em /shipments/{id}/lead_time. O ML considera só a data: se vier meia-noite, o prazo é o horário de coleta
+    das Configurações nesse dia (ou 23:59 sem horário configurado)."""
+    if not ship:
+        return None
+    v = _data_limite(ship)
+    if not v and sid:
+        v = _data_limite(_get_ou_none(cli, f"/shipments/{sid}/lead_time") or {})
+    if not v:
+        return None
+    try:
+        local = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if local.tzinfo is None:
+        local = local.replace(tzinfo=ep.BRT)
+    local = local.astimezone(ep.BRT)
+    if (local.hour, local.minute) == (0, 0):
+        corte = ep.config(conn, "ep_corte_ml", "") or ""
+        h, m = map(int, corte.split(":")) if len(corte) == 5 and corte[2] == ":" else (23, 59)
+        local = local.replace(hour=h, minute=m, second=0, microsecond=0)
+    return ep.iso(local)
 
 
 def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=False, order=None):
@@ -250,7 +270,7 @@ def processar_pedido(conn, cfg, order_id, origem="webhook ML", cli=None, forcar=
             "id": str(order["id"]), "chave": chave, "qtd": int(it.get("quantity") or 1), "titulo": item.get("title"),
             "criado_em": criado, "full_ml": full, "ml_status": order.get("status"), "envio_id": str(sid) if sid else None,
             "envio_status": (ship or {}).get("status"), "envio_substatus": (ship or {}).get("substatus"),
-            "limite_em": None if full else _limite(ship), "etapa": etapa}, origem)
+            "limite_em": None if full else _limite(conn, cli, ship, sid), "etapa": etapa}, origem)
         if full and not existe:
             atualizar_item(conn, cfg, item["id"], None, cli)  # o saldo do Full muda com a venda; o número vem do ML
     return novos
@@ -271,6 +291,16 @@ def pedidos_recentes(conn, cfg, dias=2, forcar=False, cli=None):
         if not res or offset >= (r.get("paging") or {}).get("total", 0) or offset >= 500:
             break
     return n
+
+
+def revisar_abertos(conn, cfg, cli=None, limite=80):
+    """Relê no ML os pedidos ainda não enviados (corrige prazo e etapa de pedidos gravados antes)."""
+    cli = cli or ml_api.Cliente(conn, cfg)
+    ids = [r["id"] for r in ep._linhas(conn, "SELECT DISTINCT id FROM ep_pedidos WHERE conta_id=? AND full_ml=0 "
+                                             "AND etapa IN ('venda','nf','sep') LIMIT ?", (conn.conta, int(limite)))]
+    for oid in ids:
+        processar_pedido(conn, cfg, oid, "API ML", cli)
+    return len(ids)
 
 
 # --------------------------------------------------------------------------- perguntas
@@ -581,5 +611,6 @@ def novidades(conn, cfg, dias=2):
         core.gravar_config(conn, "ep_inicio", ep.agora())
     n = pedidos_recentes(conn, cfg, dias, cli=cli)
     q = perguntas_abertas(conn, cfg, cli)
+    revisar_abertos(conn, cfg, cli)
     f = conferir_full(conn, cfg, cli)
     return {"pedidos_novos": n, "perguntas_abertas": q, "full_recebidos": f["recebidos"]}

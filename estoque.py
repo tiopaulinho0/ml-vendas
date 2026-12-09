@@ -704,6 +704,8 @@ def gravar_pedido(conn, d, origem="webhook ML"):
                 "envio_substatus": d.get("envio_substatus"), "atualizado_em": agora()}
         if d.get("limite_em"):
             sets["limite_em"] = d["limite_em"]
+            if d["limite_em"] > agora():
+                sets["atrasado"] = 0  # o prazo certo veio do ML e ainda não venceu
         cols = ", ".join(f"{k}=?" for k in sets)
         conn.execute(f"UPDATE ep_pedidos SET {cols} WHERE conta_id=? AND id=? AND chave=?",
                      (*sets.values(), conn.conta, str(d["id"]), d["chave"]))
