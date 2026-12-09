@@ -130,7 +130,7 @@ const S = {
   avisados: new Set(),
 };
 function aplicar(x) {
-  S.deps = x.depositos.map((d) => ({ id: String(d.id), nome: d.nome, end: d.endereco }));
+  S.deps = x.depositos.map((d) => ({ id: String(d.id), nome: d.nome, end: d.endereco, lay: d.layout || {} }));
   S.skus = x.produtos
     .map((p) => ({ sku: p.sku, nome: p.nome, col: p.cor || "#cccccc" }))
     .sort((a, b) => a.sku.localeCompare(b.sku, "pt-BR", { numeric: true }));

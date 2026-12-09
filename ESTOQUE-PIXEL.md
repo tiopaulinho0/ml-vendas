@@ -7,7 +7,7 @@ Gerenciador de estoque com visual de jogo idle em pixel art, dentro do mesmo sit
 
 | Parte | Onde | Arquivo |
 |---|---|---|
-| Telas (as 7 abas) | Vercel | `web/public/estoque/`: `index.html` (HTML), `estoque.css` e `js/` (`base.js` estado e servidor, `jogo.js` cena e avisos, `telas.js` ajudantes, um `aba-*.js` por aba, `principal.js` liga tudo; a ordem dos `<script>` importa) |
+| Telas (as 7 abas) | Vercel | `web/public/estoque/`: `index.html` (HTML), `estoque.css` e `js/` (`base.js` estado e servidor, `jogo.js` avisos e gamificação, `cena.js` o armazém 2D, `telas.js` ajudantes, um `aba-*.js` por aba, `principal.js` liga tudo; a ordem dos `<script>` importa) |
 | Recebe os avisos (webhooks) do ML | Vercel | `web/app/api/ml/notificacoes/route.ts` |
 | Regras de estoque | Render | `estoque.py` |
 | Conversa com o ML (anúncios, pedidos, perguntas, envio do disponível) | Render | `ml_estoque.py` |
@@ -34,6 +34,12 @@ Regras:
 - Pedido cancelado antes da separação libera a reserva. Depois da separação, o app avisa para lançar a
   entrada se o produto voltar.
 - O armazém 2D só se mexe com eventos reais (avisos do ML ou movimentos feitos no app).
+- **Armazém 2D** (`cena.js`, canvas puro): cada letra de endereço (A-01..A-04) vira um corredor, então o galpão
+  cresce com os produtos cadastrados no depósito; sempre aparece a área do próximo corredor. Cada caixa na
+  prateleira vale até 10 unidades do saldo real; luz vermelha = ruptura, amarela = acaba em menos de 3 dias.
+  Zoom pela roda do mouse ou botões, arrastar para andar, minimapa quando não cabe. "Organizar depósito" deixa
+  arrastar corredores e mesas, dar nome às áreas e escolher a arrumação; o layout fica em `ep_depositos.layout`
+  (`POST /api/estoque/depositos/{id}/layout`) e não mexe em estoque.
 
 ### Envio do disponível ao ML (começa desligado)
 Enquanto estiver em **modo ensaio**, o app calcula e mostra o que enviaria ("ensaio: enviaria X" na aba

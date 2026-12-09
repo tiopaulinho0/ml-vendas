@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import core
 
-VERSAO = 5
+VERSAO = 6
 BRT = timezone(timedelta(hours=-3))
 ETAPAS = ("venda", "nf", "sep", "env")
 ABERTAS = ("venda", "nf")          # reservam estoque
@@ -82,7 +82,7 @@ def _schema(pg):
 _COLUNAS_NOVAS = [("ep_anuncios", "inventory_id", "TEXT"), ("ep_envios_full", "recebido_qtd", "INTEGER"),
                   ("ep_envios_full", "inbound_id", "TEXT"), ("ep_anuncios", "up_id", "TEXT"),
                   ("ep_anuncios", "qtd_dep_ml", "INTEGER"), ("ep_anuncios", "vendidos", "INTEGER"),
-                  ("ep_anuncios", "dep_local", "TEXT")]
+                  ("ep_anuncios", "dep_local", "TEXT"), ("ep_depositos", "layout", "TEXT")]
 
 
 def garantir(conn):
@@ -183,7 +183,10 @@ def _mov(conn, tipo, sku, de, para, qtd, ref):
 
 # --------------------------------------------------------------------------- leitura do estoque
 def depositos(conn):
-    return _linhas(conn, "SELECT id, nome, endereco FROM ep_depositos WHERE conta_id=? ORDER BY id", (conn.conta,))
+    out = _linhas(conn, "SELECT id, nome, endereco, layout FROM ep_depositos WHERE conta_id=? ORDER BY id", (conn.conta,))
+    for d in out:
+        d["layout"] = _j(d["layout"], {}) or {}
+    return out
 
 
 def produtos(conn):
@@ -313,6 +316,56 @@ def criar_deposito(conn, nome, end):
                  (conn.conta, nome, end, agora()))
     conn.commit()
     return [d for d in depositos(conn) if d["nome"] == nome][-1]
+
+
+# Layout do armazém 2D (só visual: não mexe em estoque). Guardado por depósito como JSON.
+# modo: como os corredores se arrumam sozinhos; corr: posição e nome de cada corredor (letra do endereço);
+# est: posição das mesas. x e y em casas da grade do armazém.
+MODOS_LAYOUT = ("grade", "fila", "pilha")
+_EST_LAYOUT = ("nf", "exp")
+
+
+def _casa(v, limite=200):
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        raise ErroEstoque("Posição inválida no layout")
+    v = int(v)
+    if not 0 <= v <= limite:
+        raise ErroEstoque("Posição fora do armazém")
+    return v
+
+
+def salvar_layout(conn, dep_id, layout):
+    """Valida e grava o layout do armazém 2D de um depósito. Devolve o layout limpo."""
+    d = _deposito(conn, dep_id)
+    if not isinstance(layout, dict):
+        raise ErroEstoque("Layout inválido")
+    modo = layout.get("modo") or "grade"
+    if modo not in MODOS_LAYOUT:
+        raise ErroEstoque("Arrumação desconhecida")
+    corr, est = layout.get("corr") or {}, layout.get("est") or {}
+    if not isinstance(corr, dict) or not isinstance(est, dict) or len(corr) > 120:
+        raise ErroEstoque("Layout inválido")
+    limpo = {"modo": modo, "corr": {}, "est": {}}
+    for letra, c in corr.items():
+        letra = str(letra).strip().upper()[:8]
+        if not letra or not isinstance(c, dict):
+            raise ErroEstoque("Corredor inválido no layout")
+        item = {}
+        if "x" in c or "y" in c:
+            item["x"], item["y"] = _casa(c.get("x")), _casa(c.get("y"))
+        nome = str(c.get("nome") or "").strip()[:24]
+        if nome:
+            item["nome"] = nome
+        if item:
+            limpo["corr"][letra] = item
+    for k, c in est.items():
+        if k not in _EST_LAYOUT or not isinstance(c, dict):
+            raise ErroEstoque("Mesa desconhecida no layout")
+        limpo["est"][k] = {"x": _casa(c.get("x")), "y": _casa(c.get("y"))}
+    conn.execute("UPDATE ep_depositos SET layout=? WHERE conta_id=? AND id=?",
+                 (json.dumps(limpo, ensure_ascii=False), conn.conta, int(d["id"])))
+    conn.commit()
+    return limpo
 
 
 def _deposito(conn, dep_id):

@@ -482,6 +482,10 @@ def test_rotas_http(monkeypatch, tmp_path):
     assert [e["tipo"] for e in ev["eventos"]] == ["produto"]
     assert cli.post("/api/estoque/config", json={"corte_ml": "13:00"}, headers=h).status_code == 200
     assert cli.get("/api/estoque/estado", headers=h).json()["config"]["corte_ml"] == "13:00"
+    lay = cli.post(f"/api/estoque/depositos/{d['id']}/layout", json={"layout": {"corr": {"A": {"x": 3, "y": 2}}}}, headers=h)
+    assert lay.status_code == 200 and lay.json()["layout"]["corr"]["A"] == {"x": 3, "y": 2}
+    assert cli.get("/api/estoque/estado", headers=h).json()["depositos"][0]["layout"]["corr"]["A"] == {"x": 3, "y": 2}
+    assert cli.post(f"/api/estoque/depositos/{d['id']}/layout", json={"layout": {"modo": "x"}}, headers=h).status_code == 400
     assert cli.post("/api/estoque/fila", headers={"X-Fila-Segredo": "errado"}).status_code == 403
     assert cli.post("/api/estoque/fila", headers={"X-Fila-Segredo": "segredo-fila"}).status_code == 200
 
@@ -566,3 +570,37 @@ def test_estado_manda_disponivel_e_livre_prontos(conn):
     assert a["disponivel"] == a["disponivel_dep"] == 7
     sem = [x for x in e["anuncios"] if not x["comp"]]
     assert sem and all(x["disponivel"] is None for x in sem)
+
+
+def test_layout_do_armazem_salva_por_deposito_e_nao_mexe_no_estoque(conn):
+    d1, d2 = _base(conn)
+    antes = ep.prateleiras(conn)
+    lay = ep.salvar_layout(conn, d1["id"], {"modo": "fila", "corr": {"a": {"x": 12, "y": 4, "nome": " Potes "}},
+                                            "est": {"nf": {"x": 2, "y": 3}}})
+    assert lay == {"modo": "fila", "corr": {"A": {"x": 12, "y": 4, "nome": "Potes"}}, "est": {"nf": {"x": 2, "y": 3}}}
+    deps = {d["id"]: d for d in ep.depositos(conn)}
+    assert deps[d1["id"]]["layout"] == lay
+    assert deps[d2["id"]]["layout"] == {}  # o outro depósito segue com a arrumação automática
+    assert ep.prateleiras(conn) == antes
+    # só o nome, sem posição, também vale
+    assert ep.salvar_layout(conn, d1["id"], {"corr": {"B": {"nome": "Tampas"}}})["corr"] == {"B": {"nome": "Tampas"}}
+
+
+@pytest.mark.parametrize("ruim", [
+    {"modo": "espiral"},
+    {"corr": {"A": {"x": -1, "y": 0}}},
+    {"corr": {"A": {"x": 5, "y": 999}}},
+    {"corr": {"A": {"x": "5", "y": 1}}},
+    {"est": {"cofre": {"x": 1, "y": 1}}},
+    {"corr": ["A"]},
+    {"corr": {f"C{i}": {"x": 1, "y": 1} for i in range(121)}},
+])
+def test_layout_invalido_e_recusado(conn, ruim):
+    d1, _ = _base(conn)
+    with pytest.raises(ep.ErroEstoque):
+        ep.salvar_layout(conn, d1["id"], ruim)
+
+
+def test_layout_de_deposito_que_nao_existe(conn):
+    with pytest.raises(ep.ErroEstoque):
+        ep.salvar_layout(conn, 999, {})

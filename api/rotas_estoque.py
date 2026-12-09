@@ -23,6 +23,10 @@ class NovoDeposito(BaseModel):
     endereco: str = Field(max_length=200)
 
 
+class Layout(BaseModel):
+    layout: dict
+
+
 class NovoProduto(BaseModel):
     sku: str = Field(max_length=30)
     nome: str = Field(max_length=120)
@@ -147,6 +151,10 @@ def montar(app, usuario, banco, cfg_ml):
     @r.post("/depositos")
     def novo_deposito(d: NovoDeposito, conn=Depends(con)):
         return _erro(lambda: ep.criar_deposito(conn, d.nome, d.endereco))
+
+    @r.post("/depositos/{dep_id}/layout")
+    def layout_deposito(dep_id: int, d: Layout, conn=Depends(con)):
+        return _erro(lambda: {"layout": ep.salvar_layout(conn, dep_id, d.layout)})
 
     @r.post("/produtos")
     def novo_produto(d: NovoProduto, conn=Depends(con)):

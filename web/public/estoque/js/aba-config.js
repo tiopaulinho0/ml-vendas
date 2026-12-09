@@ -96,6 +96,7 @@ $("#fDep").onsubmit = (e) => {
 $("#depBar").onclick = (e) => {
   const b = e.target.closest("[data-dep]");
   if (!b) return;
+  if (E.on) fecharEdicao();
   S.viewDep = b.dataset.dep;
   resetScene();
   renderDepBar();

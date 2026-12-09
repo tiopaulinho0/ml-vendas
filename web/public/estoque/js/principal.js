@@ -55,7 +55,10 @@ $("#bSom").onclick = (e) => {
 $("#work").onchange = (e) => {
   S.work = e.target.checked;
   document.body.classList.toggle("work", S.work);
-  if (S.work) resetScene();
+  if (S.work) {
+    if (E.on) fecharEdicao();
+    resetScene();
+  }
   try {
     localStorage.setItem("ep-work", S.work ? "1" : "");
   } catch (_) {}
