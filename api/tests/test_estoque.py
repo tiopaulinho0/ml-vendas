@@ -482,6 +482,17 @@ def test_rotas_http(monkeypatch, tmp_path):
     assert [e["tipo"] for e in ev["eventos"]] == ["produto"]
     assert cli.post("/api/estoque/config", json={"corte_ml": "13:00"}, headers=h).status_code == 200
     assert cli.get("/api/estoque/estado", headers=h).json()["config"]["corte_ml"] == "13:00"
+    lay = cli.post(f"/api/estoque/depositos/{d['id']}/layout", json={"layout": {"corr": {"A": {"x": 3, "y": 2}}}}, headers=h)
+    assert lay.status_code == 200 and lay.json()["layout"]["corr"]["A"] == {"x": 3, "y": 2}
+    assert cli.get("/api/estoque/estado", headers=h).json()["depositos"][0]["layout"]["corr"]["A"] == {"x": 3, "y": 2}
+    assert cli.post(f"/api/estoque/depositos/{d['id']}/layout", json={"layout": {"modo": "x"}}, headers=h).status_code == 400
+    assert cli.post("/api/estoque/prateleiras/mover", json={"deposito_id": d["id"], "sku": "pote-500", "codigo": "B-01"},
+                    headers=h).json()["para"] == "B-01"
+    assert cli.post("/api/estoque/prateleiras/caixa", json={"deposito_id": d["id"], "sku": "POTE-500", "un": 4},
+                    headers=h).json()["un_caixa"] == 4
+    assert cli.post("/api/estoque/config", json={"avatares": {"nf": 2, "sep": 5}}, headers=h).status_code == 200
+    assert cli.get("/api/estoque/estado", headers=h).json()["config"]["avatares"] == {"nf": 2, "sep": 5}
+    assert cli.post("/api/estoque/config", json={"avatares": {"nf": 9}}, headers=h).status_code == 400
     assert cli.post("/api/estoque/fila", headers={"X-Fila-Segredo": "errado"}).status_code == 403
     assert cli.post("/api/estoque/fila", headers={"X-Fila-Segredo": "segredo-fila"}).status_code == 200
 
@@ -566,3 +577,64 @@ def test_estado_manda_disponivel_e_livre_prontos(conn):
     assert a["disponivel"] == a["disponivel_dep"] == 7
     sem = [x for x in e["anuncios"] if not x["comp"]]
     assert sem and all(x["disponivel"] is None for x in sem)
+
+
+def test_layout_do_armazem_salva_por_deposito_e_nao_mexe_no_estoque(conn):
+    d1, d2 = _base(conn)
+    antes = ep.prateleiras(conn)
+    lay = ep.salvar_layout(conn, d1["id"], {"modo": "fila", "corr": {"a": {"x": 12, "y": 4, "nome": " Potes "}},
+                                            "est": {"nf": {"x": 2, "y": 3}}})
+    assert lay == {"modo": "fila", "corr": {"A": {"x": 12, "y": 4, "nome": "Potes"}}, "est": {"nf": {"x": 2, "y": 3}}}
+    deps = {d["id"]: d for d in ep.depositos(conn)}
+    assert deps[d1["id"]]["layout"] == lay
+    assert deps[d2["id"]]["layout"] == {}  # o outro depósito segue com a arrumação automática
+    assert ep.prateleiras(conn) == antes
+    # só o nome, sem posição, também vale
+    assert ep.salvar_layout(conn, d1["id"], {"corr": {"B": {"nome": "Tampas"}}})["corr"] == {"B": {"nome": "Tampas"}}
+
+
+@pytest.mark.parametrize("ruim", [
+    {"modo": "espiral"},
+    {"corr": {"A": {"x": -1, "y": 0}}},
+    {"corr": {"A": {"x": 5, "y": 999}}},
+    {"corr": {"A": {"x": "5", "y": 1}}},
+    {"est": {"cofre": {"x": 1, "y": 1}}},
+    {"corr": ["A"]},
+    {"corr": {f"C{i}": {"x": 1, "y": 1} for i in range(121)}},
+])
+def test_layout_invalido_e_recusado(conn, ruim):
+    d1, _ = _base(conn)
+    with pytest.raises(ep.ErroEstoque):
+        ep.salvar_layout(conn, d1["id"], ruim)
+
+
+def test_layout_de_deposito_que_nao_existe(conn):
+    with pytest.raises(ep.ErroEstoque):
+        ep.salvar_layout(conn, 999, {})
+
+
+def test_mover_prateleira_troca_endereco_sem_mexer_no_saldo(conn):
+    d1, _ = _base(conn)
+    ep.criar_produto(conn, "TAMPA-X", "Tampa", d1["id"], 3)  # A-02
+    r = ep.mover_prateleira(conn, d1["id"], "POTE-500", "c-01")
+    assert r == {"de": "A-01", "para": "C-01", "troca": None}
+    pr = {p["sku"]: (p["codigo"], p["saldo"]) for p in ep.prateleiras(conn)}
+    assert pr == {"POTE-500": ("C-01", 10), "TAMPA-X": ("A-02", 3)}
+    # endereço ocupado: os dois trocam de lugar
+    assert ep.mover_prateleira(conn, d1["id"], "POTE-500", "A-02")["troca"] == "TAMPA-X"
+    pr = {p["sku"]: (p["codigo"], p["saldo"]) for p in ep.prateleiras(conn)}
+    assert pr == {"POTE-500": ("A-02", 10), "TAMPA-X": ("C-01", 3)}
+    assert ep.saldos(conn)["POTE-500"] == 10
+    with pytest.raises(ep.ErroEstoque):
+        ep.mover_prateleira(conn, d1["id"], "POTE-500", "corredor 1")
+    with pytest.raises(ep.ErroEstoque):
+        ep.mover_prateleira(conn, d1["id"], "NAO-EXISTE", "B-01")
+
+
+def test_unidades_por_caixa(conn):
+    d1, _ = _base(conn)
+    assert ep.unidades_por_caixa(conn, d1["id"], "POTE-500", 6)["un_caixa"] == 6
+    assert ep.prateleiras(conn)[0]["un_caixa"] == 6
+    assert ep.unidades_por_caixa(conn, d1["id"], "POTE-500", None)["un_caixa"] is None
+    with pytest.raises(ep.ErroEstoque):
+        ep.unidades_por_caixa(conn, d1["id"], "POTE-500", 0)

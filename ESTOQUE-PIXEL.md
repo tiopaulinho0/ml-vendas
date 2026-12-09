@@ -7,7 +7,7 @@ Gerenciador de estoque com visual de jogo idle em pixel art, dentro do mesmo sit
 
 | Parte | Onde | Arquivo |
 |---|---|---|
-| Telas (as 7 abas) | Vercel | `web/public/estoque/`: `index.html` (HTML), `estoque.css` e `js/` (`base.js` estado e servidor, `jogo.js` cena e avisos, `telas.js` ajudantes, um `aba-*.js` por aba, `principal.js` liga tudo; a ordem dos `<script>` importa) |
+| Telas (as 7 abas) | Vercel | `web/public/estoque/`: `index.html` (HTML), `estoque.css` e `js/` (`base.js` estado e servidor, `jogo.js` avisos e gamificação, `cena.js` o armazém 2D, `telas.js` ajudantes, um `aba-*.js` por aba, `principal.js` liga tudo; a ordem dos `<script>` importa) |
 | Recebe os avisos (webhooks) do ML | Vercel | `web/app/api/ml/notificacoes/route.ts` |
 | Regras de estoque | Render | `estoque.py` |
 | Conversa com o ML (anúncios, pedidos, perguntas, envio do disponível) | Render | `ml_estoque.py` |
@@ -34,6 +34,19 @@ Regras:
 - Pedido cancelado antes da separação libera a reserva. Depois da separação, o app avisa para lançar a
   entrada se o produto voltar.
 - O armazém 2D só se mexe com eventos reais (avisos do ML ou movimentos feitos no app).
+- **Armazém 2D** (`cena.js`, canvas puro): cada letra de endereço (A-01..A-04) vira um corredor, então o galpão
+  cresce com os produtos cadastrados no depósito; sempre aparece a área do próximo corredor. Os sprites ficam em
+  `web/public/estoque/img/atlas.png` + `atlas.json`, gerados por `python3 arte/montar_sprites.py` a partir dos
+  PNGs em `arte/sprites/`; o armazém é um campo de futebol (gramado, marcações, arquibancada), as estantes são de aço prateado e a equipe são os craques Romário, Bebeto, Ronaldo, Ronaldinho, Pelé, Marta e Taffarel, desenhados em código em `arte/craques.py`. Cada caixa na prateleira vale N unidades do saldo real (padrão 10, escolhido por
+  prateleira em `ep_prateleiras.un_caixa`); luz vermelha = ruptura, amarela = acaba em menos de 3 dias.
+  Passar o mouse mostra o saldo; clicar abre o painel para somar (entrada), tirar (acerto de saldo), mudar as
+  unidades por caixa (`POST /api/estoque/prateleiras/caixa`) e mudar a prateleira de lugar
+  (`POST /api/estoque/prateleiras/mover`: troca o endereço, o saldo não muda; se o destino estiver ocupado, as
+  duas trocam). Zoom pela roda do mouse ou botões, arrastar para andar, minimapa quando não cabe.
+  "Organizar depósito" deixa arrastar corredores e mesas, dar nome às áreas, escolher a arrumação e arrastar
+  prateleiras entre corredores; o layout fica em `ep_depositos.layout`
+  (`POST /api/estoque/depositos/{id}/layout`). Os avisos aparecem como bilhete dentro da cena. O avatar de cada
+  tarefa (NF, separação, expedição, recebimento, Full) é um dos 7 craques, escolhido em Configurações e fica em `ep_avatares`.
 
 ### Envio do disponível ao ML (começa desligado)
 Enquanto estiver em **modo ensaio**, o app calcula e mostra o que enviaria ("ensaio: enviaria X" na aba

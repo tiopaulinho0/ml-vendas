@@ -130,7 +130,7 @@ const S = {
   avisados: new Set(),
 };
 function aplicar(x) {
-  S.deps = x.depositos.map((d) => ({ id: String(d.id), nome: d.nome, end: d.endereco }));
+  S.deps = x.depositos.map((d) => ({ id: String(d.id), nome: d.nome, end: d.endereco, lay: d.layout || {} }));
   S.skus = x.produtos
     .map((p) => ({ sku: p.sku, nome: p.nome, col: p.cor || "#cccccc" }))
     .sort((a, b) => a.sku.localeCompare(b.sku, "pt-BR", { numeric: true }));
@@ -139,6 +139,8 @@ function aplicar(x) {
   for (const p of x.prateleiras) {
     (S.saldo[p.sku] = S.saldo[p.sku] || {})[p.deposito_id + "/" + p.codigo] = p.saldo;
   }
+  S.unCaixa = {};
+  for (const p of x.prateleiras) if (p.un_caixa) S.unCaixa[p.deposito_id + "/" + p.codigo] = p.un_caixa;
   S.livre = x.livres || {};
   S.reserva = x.reservas || {};
   S.listings = x.anuncios.map((a) => ({
@@ -218,6 +220,7 @@ function aplicar(x) {
   S.mlcfg = x.ml;
   S.cutoff = { ml: x.config.corte_ml || "" };
   S.syncOn = !!x.config.sync_ativo;
+  S.avatares = x.config.avatares || {};
   S.met = x.metricas;
   S.health = x.metricas.saude;
   S.streak = x.metricas.ofensiva;

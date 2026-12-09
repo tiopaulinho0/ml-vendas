@@ -23,11 +23,24 @@
 <div class="aviso-topo" id="avisoTopo" hidden></div>
 <main>
 <section class="view" id="v-armazem">
-  <div class="head"><div><h2>Seu armazém, ao vivo</h2><p>Cada prateleira é um produto, com o SKU na placa. Use os botões acima da cena para trocar de depósito. Os bonequinhos só se mexem quando chega um aviso de verdade do Mercado Livre (venda, NF, envio, pergunta, anúncio novo) ou quando você movimenta o estoque.</p></div></div>
+  <div class="head"><div><h2>Seu armazém, ao vivo</h2><p>Cada prateleira é um produto, com o SKU na placa, e as caixas mostram o saldo. Cada letra de endereço vira um corredor: quanto mais produtos no depósito, maior o galpão. Arraste para andar, use a roda do mouse ou os botões para o zoom e “Organizar depósito” para arrumar do seu jeito. Os bonequinhos só se mexem quando chega um aviso de verdade do Mercado Livre (venda, NF, envio, pergunta, anúncio novo) ou quando você movimenta o estoque.</p></div></div>
   <div class="stage">
     <div class="bar" id="depBar" style="margin:0 0 10px"></div>
-    <div class="fig"><canvas id="cv" width="768" height="400" aria-label="Armazém em pixel art: porta do Mercado Livre à esquerda, mesa de NF, prateleiras por endereço, mesa de expedição, rua com van e caminhão e galpão Full do Mercado Livre à direita"></canvas></div>
-    <div class="bar"><button id="bSync">Buscar novidades no ML</button><span class="lab" id="lbStatus"></span></div>
+    <div class="fig"><canvas id="cv" width="768" height="400" aria-label="Armazém em pixel art do depósito escolhido: porta do Mercado Livre à esquerda, mesa de NF, um corredor de prateleiras por letra de endereço com caixas conforme o saldo, mesa de expedição, rua com van e caminhão e galpão Full do Mercado Livre à direita"></canvas>
+      <div class="armzoom" id="armZoom"><button data-z="1" aria-label="Aproximar">+</button><button data-z="-1" aria-label="Afastar">−</button><button data-z="fit" aria-label="Ver o galpão inteiro">⤢</button></div>
+      <div class="armtip" id="armTip" role="tooltip" hidden></div>
+      <div class="armpainel" id="armPainel" role="dialog" aria-label="Mexer na prateleira" hidden></div>
+      <div class="armaviso" id="armAviso" role="status" aria-live="polite" hidden></div></div>
+    <div class="armedit" id="armEdit" hidden>
+      <p class="lab">Organizando: arraste corredores e mesas e clique num corredor para dar nome à área. Arraste uma prateleira para outro corredor (ou para a área tracejada, que vira um corredor novo) ou solte em cima de outra para trocar as duas: o endereço muda na hora e o saldo continua o mesmo.</p>
+      <div class="bar" style="margin:0">
+        <label class="lab" for="armModo">Arrumação</label><select id="armModo"><option value="grade">Grade (3 por linha)</option><option value="fila">Fila (um ao lado do outro)</option><option value="pilha">Pilha (um embaixo do outro)</option></select>
+        <button type="button" id="armAuto" class="ghost">Voltar ao automático</button>
+        <span id="armArea" hidden><label class="lab" for="armNome" id="armAreaL">Nome da área</label> <input id="armNome" maxlength="24" placeholder="Ex.: Potes e tampas" autocomplete="off"></span>
+        <button type="button" id="armSalvar">Salvar layout</button><button type="button" id="armCancel" class="ghost">Cancelar</button>
+      </div>
+    </div>
+    <div class="bar"><button id="bSync">Buscar novidades no ML</button><button id="bOrg" type="button">Organizar depósito</button><span class="lab" id="lbStatus"></span></div>
   </div>
   <div class="grid gamey" style="margin-top:18px">
     <div class="box"><h3>Eventos e sincronização</h3><ul class="feed" id="feed"></ul></div>
@@ -132,6 +145,7 @@
       <div><label for="cML">Mercado Livre (coleta)</label><input type="time" id="cML"></div>
       <p class="note">Usado só quando o Mercado Livre não informa o prazo de despacho do pedido. Pedidos feitos antes do horário vencem no mesmo dia; depois dele, no dia seguinte.</p></div>
     <div class="box"><h3>Alertas sonoros</h3><div id="sRows"></div><p class="note">Os alertas tocam em qualquer aba quando o som está ligado no topo. A escolha fica guardada neste navegador.</p></div>
+    <div class="box"><h3>Equipe do armazém</h3><p class="note" style="margin:0 0 8px">Escolha qual craque faz cada tarefa no campo. Fica salvo na conta.</p><div id="avatares"></div></div>
     <div class="box"><h3>Checklist do score</h3><ul class="check" id="scoreList"></ul></div>
   </div>
 </section>
@@ -139,6 +153,7 @@
 <div id="toasts" aria-live="polite"></div>
 <script src="/estoque/js/base.js"></script>
 <script src="/estoque/js/jogo.js"></script>
+<script src="/estoque/js/cena.js"></script>
 <script src="/estoque/js/telas.js"></script>
 <script src="/estoque/js/aba-armazem.js"></script>
 <script src="/estoque/js/aba-pedidos.js"></script>

@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import core
 
-VERSAO = 5
+VERSAO = 7
 BRT = timezone(timedelta(hours=-3))
 ETAPAS = ("venda", "nf", "sep", "env")
 ABERTAS = ("venda", "nf")          # reservam estoque
@@ -82,7 +82,8 @@ def _schema(pg):
 _COLUNAS_NOVAS = [("ep_anuncios", "inventory_id", "TEXT"), ("ep_envios_full", "recebido_qtd", "INTEGER"),
                   ("ep_envios_full", "inbound_id", "TEXT"), ("ep_anuncios", "up_id", "TEXT"),
                   ("ep_anuncios", "qtd_dep_ml", "INTEGER"), ("ep_anuncios", "vendidos", "INTEGER"),
-                  ("ep_anuncios", "dep_local", "TEXT")]
+                  ("ep_anuncios", "dep_local", "TEXT"), ("ep_depositos", "layout", "TEXT"),
+                  ("ep_prateleiras", "un_caixa", "INTEGER")]
 
 
 def garantir(conn):
@@ -183,7 +184,10 @@ def _mov(conn, tipo, sku, de, para, qtd, ref):
 
 # --------------------------------------------------------------------------- leitura do estoque
 def depositos(conn):
-    return _linhas(conn, "SELECT id, nome, endereco FROM ep_depositos WHERE conta_id=? ORDER BY id", (conn.conta,))
+    out = _linhas(conn, "SELECT id, nome, endereco, layout FROM ep_depositos WHERE conta_id=? ORDER BY id", (conn.conta,))
+    for d in out:
+        d["layout"] = _j(d["layout"], {}) or {}
+    return out
 
 
 def produtos(conn):
@@ -191,7 +195,7 @@ def produtos(conn):
 
 
 def prateleiras(conn):
-    return _linhas(conn, "SELECT id, deposito_id, codigo, sku, saldo FROM ep_prateleiras WHERE conta_id=? "
+    return _linhas(conn, "SELECT id, deposito_id, codigo, sku, saldo, un_caixa FROM ep_prateleiras WHERE conta_id=? "
                          "ORDER BY deposito_id, codigo", (conn.conta,))
 
 
@@ -313,6 +317,97 @@ def criar_deposito(conn, nome, end):
                  (conn.conta, nome, end, agora()))
     conn.commit()
     return [d for d in depositos(conn) if d["nome"] == nome][-1]
+
+
+# Layout do armazém 2D (só visual: não mexe em estoque). Guardado por depósito como JSON.
+# modo: como os corredores se arrumam sozinhos; corr: posição e nome de cada corredor (letra do endereço);
+# est: posição das mesas. x e y em casas da grade do armazém.
+MODOS_LAYOUT = ("grade", "fila", "pilha")
+_EST_LAYOUT = ("nf", "exp")
+
+
+def _casa(v, limite=200):
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        raise ErroEstoque("Posição inválida no layout")
+    v = int(v)
+    if not 0 <= v <= limite:
+        raise ErroEstoque("Posição fora do armazém")
+    return v
+
+
+def salvar_layout(conn, dep_id, layout):
+    """Valida e grava o layout do armazém 2D de um depósito. Devolve o layout limpo."""
+    d = _deposito(conn, dep_id)
+    if not isinstance(layout, dict):
+        raise ErroEstoque("Layout inválido")
+    modo = layout.get("modo") or "grade"
+    if modo not in MODOS_LAYOUT:
+        raise ErroEstoque("Arrumação desconhecida")
+    corr, est = layout.get("corr") or {}, layout.get("est") or {}
+    if not isinstance(corr, dict) or not isinstance(est, dict) or len(corr) > 120:
+        raise ErroEstoque("Layout inválido")
+    limpo = {"modo": modo, "corr": {}, "est": {}}
+    for letra, c in corr.items():
+        letra = str(letra).strip().upper()[:8]
+        if not letra or not isinstance(c, dict):
+            raise ErroEstoque("Corredor inválido no layout")
+        item = {}
+        if "x" in c or "y" in c:
+            item["x"], item["y"] = _casa(c.get("x")), _casa(c.get("y"))
+        nome = str(c.get("nome") or "").strip()[:24]
+        if nome:
+            item["nome"] = nome
+        if item:
+            limpo["corr"][letra] = item
+    for k, c in est.items():
+        if k not in _EST_LAYOUT or not isinstance(c, dict):
+            raise ErroEstoque("Mesa desconhecida no layout")
+        limpo["est"][k] = {"x": _casa(c.get("x")), "y": _casa(c.get("y"))}
+    conn.execute("UPDATE ep_depositos SET layout=? WHERE conta_id=? AND id=?",
+                 (json.dumps(limpo, ensure_ascii=False), conn.conta, int(d["id"])))
+    conn.commit()
+    return limpo
+
+
+def unidades_por_caixa(conn, dep_id, sku, un):
+    """Quantas unidades vale cada caixa desenhada na prateleira (só visual). None volta ao padrão (10)."""
+    if un is not None and not 1 <= int(un) <= 100_000:
+        raise ErroEstoque("Cada caixa vale de 1 a 100.000 unidades")
+    p = _prateleira_de(conn, _deposito(conn, dep_id)["id"], sku)
+    if not p:
+        raise ErroEstoque("Esse produto não tem prateleira nesse depósito")
+    conn.execute("UPDATE ep_prateleiras SET un_caixa=? WHERE id=?", (None if un is None else int(un), p["id"]))
+    conn.commit()
+    return {"sku": sku, "un_caixa": None if un is None else int(un)}
+
+
+_COD_RE = re.compile(r"^[A-Z]{1,3}-\d{2,3}$")
+
+
+def mover_prateleira(conn, dep_id, sku, codigo):
+    """Muda o endereço da prateleira do produto dentro do depósito (ex.: A-02 -> C-01). Se o endereço já
+    for de outro produto, os dois trocam de lugar. O saldo não muda; só o endereço."""
+    codigo = (codigo or "").strip().upper()
+    if not _COD_RE.match(codigo):
+        raise ErroEstoque("Endereço inválido: use letra, traço e número (ex.: C-01)")
+    _travar(conn)
+    dep = _deposito(conn, dep_id)
+    p = _prateleira_de(conn, dep["id"], sku)
+    if not p:
+        raise ErroEstoque("Esse produto não tem prateleira nesse depósito")
+    if p["codigo"] == codigo:
+        return {"de": codigo, "para": codigo, "troca": None}
+    outro = _uma(conn, "SELECT id, sku FROM ep_prateleiras WHERE conta_id=? AND deposito_id=? AND codigo=?",
+                 (conn.conta, dep["id"], codigo))
+    if outro:  # troca: passa por um código temporário por causa da regra de endereço único
+        conn.execute("UPDATE ep_prateleiras SET codigo=? WHERE id=?", ("~" + p["codigo"], outro["id"]))
+    conn.execute("UPDATE ep_prateleiras SET codigo=? WHERE id=?", (codigo, p["id"]))
+    if outro:
+        conn.execute("UPDATE ep_prateleiras SET codigo=? WHERE id=?", (p["codigo"], outro["id"]))
+    txt = f"{sku}: {dep['nome']} · {p['codigo']} → {codigo}" + (f" (trocou com {outro['sku']})" if outro else "")
+    evento(conn, "endereco", "Prateleira mudou de lugar: " + txt, {"sku": sku, "de": p["codigo"], "para": codigo})
+    conn.commit()
+    return {"de": p["codigo"], "para": codigo, "troca": outro["sku"] if outro else None}
 
 
 def _deposito(conn, dep_id):
@@ -1004,7 +1099,8 @@ def estado(conn):
         "anuncios": anuncs, "pedidos": pedidos, "envios_full": envios, "perguntas": perguntas,
         "movimentos": movs, "eventos": evs, "ultimo_evento": (ultimo or {}).get("m") or 0,
         "impacto": _j(config(conn, "ep_impacto"), None),
-        "config": {"corte_ml": config(conn, "ep_corte_ml", ""), "sync_ativo": sync_ativo(conn)},
+        "config": {"corte_ml": config(conn, "ep_corte_ml", ""), "sync_ativo": sync_ativo(conn),
+                   "avatares": _j(config(conn, "ep_avatares"), {}) or {}},
         "metricas": metricas(conn), "vendas_7d": vendas7,
     }
 
