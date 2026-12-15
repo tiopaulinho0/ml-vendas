@@ -43,6 +43,11 @@ await page.getByText("Para onde foi o dinheiro").waitFor();
 await esperarDados(page);
 await page.screenshot({ path: `${OUT}/1-visao-geral.png`, fullPage: true });
 
+// olhinho: esconde os valores em dinheiro e volta a mostrar
+await page.getByRole("button", { name: "Ocultar valores" }).click();
+await page.screenshot({ path: `${OUT}/1b-visao-geral-oculta.png`, fullPage: false });
+await page.getByRole("button", { name: "Mostrar valores" }).click();
+
 await page.getByRole("button", { name: "Semana" }).click();
 await esperarDados(page);
 await page.locator(".coluna").nth(2).hover();

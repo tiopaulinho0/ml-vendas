@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Menu from "@/components/Menu";
 import { api, lerSessao, type Eu } from "@/lib/api";
 import { PeriodoProvider } from "@/lib/periodo";
+import { PrivacidadeProvider } from "@/lib/privacidade";
 
 /** Área logada: confere a sessão, desenha o menu e compartilha o período entre as telas. */
 export default function LayoutPainel({ children }: { children: ReactNode }) {
@@ -30,12 +31,14 @@ export default function LayoutPainel({ children }: { children: ReactNode }) {
   if (!pronto) return null;
   return (
     <PeriodoProvider>
-      <div className="casca">
-        <Menu eu={eu} semCusto={semCusto} />
-        <main className="conteudo">
-          <div className="miolo">{children}</div>
-        </main>
-      </div>
+      <PrivacidadeProvider>
+        <div className="casca">
+          <Menu eu={eu} semCusto={semCusto} />
+          <main className="conteudo">
+            <div className="miolo">{children}</div>
+          </main>
+        </div>
+      </PrivacidadeProvider>
     </PeriodoProvider>
   );
 }

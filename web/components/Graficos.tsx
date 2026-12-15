@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { brl, compactoBR, diaMes, num, pct } from "@/lib/formato";
+import { diaMes, num, pct } from "@/lib/formato";
+import { useValores } from "@/lib/privacidade";
 import type { Resumo } from "@/lib/api";
 
 type Ponto = NonNullable<Resumo["serie"]>[number];
@@ -16,6 +17,7 @@ function topo(max: number) {
 /** Barras de receita e lucro por período, com dica ao passar o mouse ou tocar. */
 export function GraficoReceitaLucro({ serie, agrupar }: { serie: Ponto[]; agrupar: string }) {
   const [foco, setFoco] = useState<number | null>(null);
+  const { brl, compacto } = useValores();
   const max = topo(Math.max(...serie.map((p) => Math.max(p.receita, p.lucro)), 0));
   const alt = (v: number) => `${Math.max(v > 0 ? 2 : 0, (v / max) * 100)}%`;
   const passo = Math.max(1, Math.ceil(serie.length / 6));
@@ -24,7 +26,7 @@ export function GraficoReceitaLucro({ serie, agrupar }: { serie: Ponto[]; agrupa
     <>
       <div className="grafico">
         <div className="eixo" aria-hidden="true">
-          {[1, 0.75, 0.5, 0.25, 0].map((f) => <span key={f}>{compactoBR(max * f)}</span>)}
+          {[1, 0.75, 0.5, 0.25, 0].map((f) => <span key={f}>{compacto(max * f)}</span>)}
         </div>
         <div className="barras" role="img"
           aria-label={`Receita e lucro por ${agrupar === "mes" ? "mês" : agrupar === "semana" ? "semana" : "dia"}: ${serie.length} períodos`}>
@@ -56,6 +58,7 @@ const COR: Record<string, string> = {
 
 /** "Para onde foi o dinheiro": de cada R$ 100 vendidos, quanto foi para cada custo e quanto sobrou. */
 export function Cascata({ itens }: { itens: NonNullable<Resumo["cascata"]> }) {
+  const { brl } = useValores();
   return (
     <div className="cascata">
       {itens.map((c) => {

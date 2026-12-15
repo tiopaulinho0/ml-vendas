@@ -269,3 +269,9 @@ code.cod { background: rgba(17, 17, 17, 0.06); border-radius: 6px; padding: 2px 
 .sem-vendas.alto .val { color: var(--vermelho); }
 .sem-vendas .det { font-size: 12px; color: var(--texto-3); margin-left: auto; }
 @media (max-width: 640px) { .sem-vendas .det { margin-left: 0; flex-basis: 100%; } }
+
+/* Olhinho: mostra/esconde valores em dinheiro */
+.olho { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; border: 1px solid rgba(52, 131, 250, 0.14); background: rgba(255, 255, 255, 0.7); color: #4a4a4a; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.olho:hover { background: rgba(255, 230, 0, 0.18); color: #111; }
+.olho:focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+.olho.on { background: linear-gradient(90deg, #ffe600, #fff176); color: #111; box-shadow: 0 2px 8px rgba(230, 180, 0, 0.3); border-color: transparent; }

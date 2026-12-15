@@ -3,11 +3,13 @@ import Link from "next/link";
 import { useState } from "react";
 import SeletorPeriodo from "@/components/Periodo";
 import SemVendas from "@/components/SemVendas";
+import BotaoOlho from "@/components/BotaoOlho";
 import { Cascata, GraficoReceitaLucro } from "@/components/Graficos";
 import { Carregando, Erro, Foto, useDados } from "@/components/Estados";
 import { IconeAlerta, IconeInfo, IconeVolta } from "@/components/Icones";
 import { api, type Alerta, type Indicador } from "@/lib/api";
-import { brl, dataBR, num, pct, variacao } from "@/lib/formato";
+import { dataBR, num, pct, variacao } from "@/lib/formato";
+import { useValores } from "@/lib/privacidade";
 import { usePeriodo } from "@/lib/periodo";
 
 const AGRUPAR = [
@@ -29,6 +31,7 @@ function Kpi({ rotulo, ind, formato, pontos, sub }: { rotulo: string; ind?: Indi
 }
 
 function CartaoAlerta({ a }: { a: Alerta }) {
+  const { brl } = useValores();
   if (a.tipo === "margem_baixa")
     return (
       <div className="alerta alto"><IconeAlerta cor="#C62828" tam={20} />
@@ -52,6 +55,7 @@ function CartaoAlerta({ a }: { a: Alerta }) {
 
 export default function VisaoGeral() {
   const { periodo } = usePeriodo();
+  const { brl } = useValores();
   const [agrupar, setAgrupar] = useState("dia");
   const p = { inicio: periodo.inicio, fim: periodo.fim };
   const [r, erro, carregando, recarregar] = useDados(() => api.resumo({ ...p, agrupar }), [p.inicio, p.fim, agrupar]);
@@ -71,7 +75,10 @@ export default function VisaoGeral() {
               : <>{dataBR(r.periodo.inicio)} a {dataBR(r.periodo.fim)} · comparado com {dataBR(r.periodo.anterior_inicio)} a {dataBR(r.periodo.anterior_fim)}</>) : "Carregando…"}
           </div>
         </div>
-        <SeletorPeriodo />
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <BotaoOlho />
+          <SeletorPeriodo />
+        </div>
       </header>
 
       <SemVendas />
