@@ -76,6 +76,7 @@ export const api = {
   login: (usuario: string, senha: string) =>
     pedir<Sessao>("/api/login", { method: "POST", body: JSON.stringify({ usuario, senha }) }),
   eu: () => pedir<Eu>("/api/eu"),
+  ultimaVenda: () => pedir<UltimaVenda>("/api/ultima-venda"),
   resumo: (p: { inicio: string; fim: string; agrupar: string; skus?: string }) => pedir<Resumo>(`/api/resumo?${qs(p)}`),
   alertas: (p: { inicio: string; fim: string }) => pedir<Alerta[]>(`/api/alertas?${qs(p)}`),
   ranking: (p: { inicio: string; fim: string; criterio: string }) => pedir<Ranking>(`/api/ranking?${qs(p)}`),
@@ -128,6 +129,15 @@ export function avisarMudanca() {
 }
 
 // ------------------------------------------------------------------ tipos das respostas
+/** Venda mais recente da conta (horário de Brasília) e há quantos minutos ela entrou. */
+export type UltimaVenda = {
+  ultima_venda: string | null;
+  minutos: number | null;
+  agora: string;
+  ultima_busca: string | null;
+  ultimo_resultado: string | null;
+};
+
 export type Eu = {
   usuario: string;
   conta: number;

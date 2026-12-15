@@ -1,4 +1,4 @@
-"""Busca automática das vendas do Mercado Livre (roda todo dia pelo GitHub Actions).
+"""Busca automática das vendas do Mercado Livre (roda a cada 12 horas pelo GitHub Actions: 06:17 e 18:17).
 
 Usa o mesmo banco e a mesma conexão com o Mercado Livre do painel. Antes de funcionar, conecte
 o painel ao Mercado Livre uma vez (tela Integrações). Busca todas as contas conectadas.

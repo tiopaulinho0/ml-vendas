@@ -9,9 +9,9 @@ com custos, publicidade e imposto. Pronto para atender várias empresas (cada um
 |---|---|---|
 | Site (telas) | Vercel | `web/` — Next.js. Guia: `web/LEIA-ME.md` |
 | Servidor (números e cadastros) | Render | `api/` — FastAPI. Guia: `api/LEIA-ME.md` |
-| Cálculos e banco | usado pelo servidor e pela busca diária | `core.py` |
+| Cálculos e banco | usado pelo servidor e pela busca automática | `core.py` |
 | Mercado Livre (login, pedidos, fotos) | idem | `ml_api.py` |
-| Busca diária das vendas | GitHub Actions, 06:17 | `buscar_vendas.py` |
+| Busca automática das vendas | GitHub Actions, 06:17 e 18:17 | `buscar_vendas.py` |
 | Banco de dados | Neon (Postgres) | tabelas criadas e atualizadas sozinhas |
 
 Endereços: site em https://ml-vendas-teal.vercel.app e servidor em https://duo-painel-api.onrender.com.
@@ -26,7 +26,7 @@ regras e configuração (DevCenter, avisos do ML, variáveis): **[ESTOQUE-PIXEL.
 - **Render** (servidor): `DATABASE_URL`, `SECRET_KEY` (gerada pelo Render), `APP_USUARIOS`
   (`usuario:senha,outro:senha`), `FRONTEND_ORIGINS` (endereço do site) e, para a tela Integrações,
   `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI` (= endereço do site + `/integracoes`).
-- **GitHub → Settings → Secrets and variables → Actions** (busca diária): `DATABASE_URL`, `ML_APP_ID`,
+- **GitHub → Settings → Secrets and variables → Actions** (busca automática): `DATABASE_URL`, `ML_APP_ID`,
   `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`.
 - **Vercel** (site): `NEXT_PUBLIC_API_URL` (não é segredo) e, para os avisos do Estoque Pixel,
   `DATABASE_URL`, `ML_APP_ID` e `FILA_SEGREDO` (veja ESTOQUE-PIXEL.md).
@@ -36,7 +36,7 @@ No **DevCenter do Mercado Livre**, a aplicação precisa ter `https://ml-vendas-
 entre as URLs de redirecionamento.
 
 ## Fluxo de uso
-1. **Integrações**: conecte a conta do Mercado Livre uma vez. A busca diária traz os pedidos dos últimos
+1. **Integrações**: conecte a conta do Mercado Livre uma vez. A busca automática (a cada 12 horas) traz os pedidos dos últimos
    7 dias; dá para buscar um período na hora. Esses valores são estimativas até o Excel do mês ser importado.
 2. **Vendas → Importar planilha do ML**: envie o Excel do Mercado Livre (pode reenviar meses já
    importados, não duplica, e substitui as estimativas pelos valores exatos).
@@ -48,8 +48,8 @@ entre as URLs de redirecionamento.
    Filtro por categoria (cancelada antes da entrega, devolvida pelo cliente, problema na entrega, defeito no
    produto, outros) e por motivo. O botão **Buscar motivos no Mercado Livre** consulta cada venda no ML.
 
-## Busca automática diária (GitHub Actions)
-Todo dia às 06:17 (Brasília) o GitHub roda `buscar_vendas.py` para **todas as contas conectadas** ao
+## Busca automática a cada 12 horas (GitHub Actions)
+Todo dia às 06:17 e às 18:17 (Brasília) o GitHub roda `buscar_vendas.py` para **todas as contas conectadas** ao
 Mercado Livre. Para testar na hora: aba **Actions → Buscar vendas do Mercado Livre → Run workflow**.
 O GitHub pausa agendamentos de repositórios sem alteração por 60 dias; se acontecer, reative em **Actions**.
 
@@ -66,7 +66,7 @@ O GitHub pausa agendamentos de repositórios sem alteração por 60 dias; se aco
   recebido (PNR) ou envio extraviado/devolvido/não entregue = problema na entrega; reclamação de defeito ou
   produto diferente (PDD) = defeito no produto (se o motivo for arrependimento, devolvida pelo cliente);
   devolução aberta = devolvida pelo cliente; pedido cancelado sem entrega = cancelada antes da entrega.
-  Sem consulta ao ML, a categoria é deduzida pelo texto da planilha. A busca diária consulta sozinha os
+  Sem consulta ao ML, a categoria é deduzida pelo texto da planilha. A busca automática consulta sozinha os
   cancelamentos dos últimos ~2 meses e reconsulta reclamações/devoluções ainda abertas.
 - Pedido em pacote: valores do pacote rateados entre os produtos pelo preço.
 - Venda sem custo cadastrado: fica fora do lucro e da margem até você cadastrar.

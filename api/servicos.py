@@ -43,8 +43,13 @@ def limpo(x):
     return x
 
 
+def agora_brt():
+    """Data e hora de agora em Brasília, sem fuso (o mesmo formato das datas das vendas)."""
+    return datetime.now(BRT).replace(tzinfo=None, microsecond=0)
+
+
 def hoje():
-    return datetime.now(BRT).date()
+    return agora_brt().date()
 
 
 def periodo_anterior(ini, fim):
@@ -62,8 +67,10 @@ def periodo_anterior(ini, fim):
 
 
 def atalho(nome, v=None):
-    """Intervalo (início, fim) de um atalho: 7d, 30d, mes, mes_passado, tudo."""
+    """Intervalo (início, fim) de um atalho: hoje, 7d, 30d, mes, mes_passado, tudo."""
     h = hoje()
+    if nome == "hoje":
+        return h, h
     if nome == "7d":
         return h - timedelta(days=6), h
     if nome == "30d":
@@ -76,6 +83,20 @@ def atalho(nome, v=None):
     if nome == "tudo" and v is not None and not v.empty:
         return v["dia"].min().date(), max(v["dia"].max().date(), h)
     return h - timedelta(days=29), h
+
+
+def ultima_venda(conn):
+    """Quando entrou a venda mais recente da conta e há quantos minutos (horário de Brasília).
+    Serve para a Visão geral avisar se a integração está há muito tempo sem trazer vendas novas."""
+    d = conn.df("SELECT MAX(data) AS d FROM vendas WHERE conta_id=?", (conn.conta,))
+    bruto = d["d"].iloc[0] if not d.empty else None
+    quando = None if bruto is None or pd.isna(bruto) else pd.Timestamp(bruto).to_pydatetime().replace(tzinfo=None)
+    agora = agora_brt()
+    minutos = max(0, int((agora - quando).total_seconds() // 60)) if quando else None
+    return {"ultima_venda": quando.isoformat(timespec="minutes") if quando else None, "minutos": minutos,
+            "agora": agora.isoformat(timespec="minutes"),
+            "ultima_busca": core.ler_config(conn, "ml_ultima_sincronizacao"),
+            "ultimo_resultado": core.ler_config(conn, "ml_ultimo_resultado")}
 
 
 # ------------------------------------------------------------------ cache das vendas

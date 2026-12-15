@@ -1,6 +1,6 @@
 """Integração com a API do Mercado Livre: autorização (OAuth), tokens e busca de pedidos.
 
-Configuração por variáveis de ambiente (servidor no Render e busca diária no GitHub Actions):
+Configuração por variáveis de ambiente (servidor no Render e busca automática a cada 12 horas no GitHub Actions):
 ML_APP_ID, ML_CLIENT_SECRET e ML_REDIRECT_URI (o endereço da tela Integrações do site, idêntico ao
 cadastrado no DevCenter). As funções recebem isso como cfg = {"app_id", "client_secret", "redirect_uri"}.
 

@@ -3,10 +3,11 @@
 
 import { createContext, useContext, useState, type ReactNode } from "react";
 
-export type Atalho = "7d" | "30d" | "mes" | "mes_passado" | "personalizado";
+export type Atalho = "hoje" | "7d" | "30d" | "mes" | "mes_passado" | "personalizado";
 export type Periodo = { atalho: Atalho; inicio: string; fim: string };
 
 export const ATALHOS: { id: Atalho; nome: string }[] = [
+  { id: "hoje", nome: "Hoje" },
   { id: "7d", nome: "7 dias" },
   { id: "30d", nome: "30 dias" },
   { id: "mes", nome: "Este mês" },
@@ -16,10 +17,25 @@ export const ATALHOS: { id: Atalho; nome: string }[] = [
 const iso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
+/** Dia de hoje em Brasília (as vendas são gravadas no horário de Brasília), ao meio-dia. */
+function hojeBrasilia(): Date {
+  try {
+    const p = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" })
+      .format(new Date())
+      .split("-")
+      .map(Number);
+    return new Date(p[0], p[1] - 1, p[2], 12, 0, 0, 0);
+  } catch {
+    const h = new Date();
+    h.setHours(12, 0, 0, 0);
+    return h;
+  }
+}
+
 export function intervalo(a: Atalho): { inicio: string; fim: string } {
-  const h = new Date();
-  h.setHours(12, 0, 0, 0);
+  const h = hojeBrasilia();
   const menos = (n: number) => new Date(h.getTime() - n * 86400000);
+  if (a === "hoje") return { inicio: iso(h), fim: iso(h) };
   if (a === "7d") return { inicio: iso(menos(6)), fim: iso(h) };
   if (a === "mes") return { inicio: iso(new Date(h.getFullYear(), h.getMonth(), 1)), fim: iso(h) };
   if (a === "mes_passado") {
@@ -39,7 +55,7 @@ function salvo(): Periodo {
   try {
     const s = JSON.parse(window.localStorage.getItem(CHAVE) || "null") as Periodo | null;
     if (s && s.atalho) {
-      // atalhos são recalculados (ex.: "Este mês" vira o mês atual quando o mês muda)
+      // atalhos são recalculados (ex.: "Hoje" vira o novo dia; "Este mês", o mês atual)
       return s.atalho === "personalizado" ? s : { atalho: s.atalho, ...intervalo(s.atalho) };
     }
   } catch {}

@@ -245,6 +245,11 @@ def eu(u=Depends(usuario), conn=Depends(banco)):
                      "atualizado": core.ler_config(conn, "ml_ultima_sincronizacao")})
 
 
+@app.get("/api/ultima-venda")
+def rota_ultima_venda(u=Depends(usuario), conn=Depends(banco)):
+    return sv.limpo(sv.ultima_venda(conn))
+
+
 @app.get("/api/resumo")
 def rota_resumo(inicio: Optional[str] = None, fim: Optional[str] = None, atalho: Optional[str] = None,
                 skus: Optional[str] = None, agrupar: str = Query("dia", pattern="^(dia|semana|mes)$"),

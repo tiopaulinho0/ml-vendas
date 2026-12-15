@@ -1,10 +1,10 @@
-# Busca as vendas novas do Mercado Livre todo dia e grava no banco do painel.
+# Busca as vendas novas do Mercado Livre a cada 12 horas e grava no banco do painel.
 # Precisa dos Secrets do repositório: DATABASE_URL, ML_APP_ID, ML_CLIENT_SECRET, ML_REDIRECT_URI.
 name: Buscar vendas do Mercado Livre
 
 on:
   schedule:
-    - cron: "17 9 * * *"     # 09:17 UTC = 06:17 em Brasília
+    - cron: "17 9,21 * * *"  # 09:17 e 21:17 UTC = 06:17 e 18:17 em Brasília
   workflow_dispatch:          # botão "Run workflow" para rodar na hora
     inputs:
       dias:

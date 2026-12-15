@@ -254,3 +254,18 @@ code.cod { background: rgba(17, 17, 17, 0.06); border-radius: 6px; padding: 2px 
   .gaveta { padding: 16px; }
   .busca { max-width: none; }
 }
+
+/* ---- indicador "sem vendas novas há ..." (Visão geral) */
+.sem-vendas { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 14px; margin-bottom: 16px; flex-wrap: wrap;
+  border: 1px solid rgba(0, 0, 0, 0.06); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
+.sem-vendas.ok { background: linear-gradient(135deg, #e3f6ea, #f5fcf7); }
+.sem-vendas.atencao { background: linear-gradient(135deg, #fff1b8, #fffbe6); }
+.sem-vendas.alto { background: linear-gradient(135deg, #ffe1dc, #fff6f4); border-color: rgba(198, 40, 40, 0.25); }
+.sem-vendas .icone { flex: none; width: 40px; height: 40px; border-radius: 50%; background: #fff; display: grid; place-items: center; }
+.sem-vendas .rot { font-size: 13px; font-weight: 600; color: var(--texto-2); }
+.sem-vendas .val { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+.sem-vendas.ok .val { color: var(--verde-escuro); }
+.sem-vendas.atencao .val { color: #8a6100; }
+.sem-vendas.alto .val { color: var(--vermelho); }
+.sem-vendas .det { font-size: 12px; color: var(--texto-3); margin-left: auto; text-align: right; line-height: 1.5; }
+@media (max-width: 640px) { .sem-vendas .det { margin-left: 0; text-align: left; flex-basis: 100%; } }

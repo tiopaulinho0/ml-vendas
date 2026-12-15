@@ -195,6 +195,32 @@ def test_atalhos(token):
     assert tudo["periodo"]["inicio"] == "2026-10-01"
 
 
+def test_atalho_hoje_usa_o_dia_de_brasilia(token, monkeypatch):
+    from datetime import datetime
+    # 01:30 do dia 11 em UTC ainda é dia 10 em Brasília
+    monkeypatch.setattr(sv, "agora_brt", lambda: datetime(2026, 11, 10, 22, 30))
+    assert sv.atalho("hoje") == (datetime(2026, 11, 10).date(), datetime(2026, 11, 10).date())
+    r = cli.get("/api/resumo", params={"atalho": "hoje"}, headers=h(token)).json()
+    assert r["periodo"]["inicio"] == r["periodo"]["fim"] == "2026-11-10"
+    assert r["periodo"]["anterior_inicio"] == r["periodo"]["anterior_fim"] == "2026-11-09"
+    um_dia = cli.get("/api/resumo", params={"inicio": "2026-11-10", "fim": "2026-11-10"}, headers=h(token)).json()
+    assert um_dia["vazio"] is False and um_dia["indicadores"]["vendas"]["valor"] >= 1
+
+
+def test_tempo_sem_vendas_novas(token, monkeypatch):
+    from datetime import datetime
+    assert cli.get("/api/ultima-venda").status_code == 401
+    monkeypatch.setattr(sv, "agora_brt", lambda: datetime(2026, 11, 10, 15, 20))
+    r = cli.get("/api/ultima-venda", headers=h(token))
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["ultima_venda"] == "2026-11-10T10:00"  # a venda mais recente dos dados de teste
+    assert j["minutos"] == 5 * 60 + 20
+    # relógio "atrasado" em relação à venda não dá tempo negativo
+    monkeypatch.setattr(sv, "agora_brt", lambda: datetime(2026, 11, 10, 9, 0))
+    assert cli.get("/api/ultima-venda", headers=h(token)).json()["minutos"] == 0
+
+
 # ------------------------------------------------------------------ custos, imposto e publicidade
 # (estes testes mudam o banco; cada um desfaz o que fez, e ficam no fim do arquivo)
 def test_cors_libera_delete():

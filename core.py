@@ -233,7 +233,7 @@ class Banco:
 
     def _criar_pg(self):
         """Tudo numa transação só: se algo falhar, nada muda. A trava evita duas migrações ao mesmo
-        tempo (servidor, busca diária e painel antigo podem abrir o banco juntos)."""
+        tempo (servidor, busca automática e painel antigo podem abrir o banco juntos)."""
         cur = self.con.cursor()
         cur.execute("SELECT pg_advisory_xact_lock(424242)")
         antigas = self._antigas()

@@ -59,3 +59,27 @@ export function textoAtualizado(s: string | null | undefined) {
   if (dias === 1) return `Atualizado ontem às ${hora}`;
   return `Atualizado em ${d}/${mes} às ${hora}`;
 }
+
+/** Tempo decorrido legível: "12min", "5h 20min", "2 dias e 3h". */
+export function tempoDecorrido(minutos: number | null | undefined) {
+  if (vazio(minutos)) return "—";
+  const m = Math.max(0, Math.floor(minutos));
+  if (m < 1) return "menos de 1min";
+  if (m < 60) return `${m}min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h}h ${m % 60}min` : `${h}h`;
+  const d = Math.floor(h / 24);
+  const resto = h % 24;
+  return `${d} dia${d > 1 ? "s" : ""}${resto ? ` e ${resto}h` : ""}`;
+}
+
+/** "hoje às 14:02", "ontem às 09:10" ou "12/12 às 18:40" a partir de "2026-12-15T14:02" (horário de Brasília). */
+export function quandoBR(isoDataHora: string | null | undefined, hojeIso: string) {
+  if (!isoDataHora) return "—";
+  const dia = isoDataHora.slice(0, 10);
+  const hora = isoDataHora.slice(11, 16);
+  const ontem = new Date(new Date(`${hojeIso.slice(0, 10)}T12:00:00`).getTime() - 86400000);
+  const ontemIso = `${ontem.getFullYear()}-${String(ontem.getMonth() + 1).padStart(2, "0")}-${String(ontem.getDate()).padStart(2, "0")}`;
+  const quando = dia === hojeIso.slice(0, 10) ? "hoje" : dia === ontemIso ? "ontem" : diaMes(dia);
+  return hora ? `${quando} às ${hora}` : quando;
+}

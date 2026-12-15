@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import SeletorPeriodo from "@/components/Periodo";
+import SemVendas from "@/components/SemVendas";
 import { Cascata, GraficoReceitaLucro } from "@/components/Graficos";
 import { Carregando, Erro, Foto, useDados } from "@/components/Estados";
 import { IconeAlerta, IconeInfo, IconeVolta } from "@/components/Icones";
@@ -65,11 +66,15 @@ export default function VisaoGeral() {
         <div>
           <h1>Visão geral</h1>
           <div className="sub">
-            {r ? <>{dataBR(r.periodo.inicio)} a {dataBR(r.periodo.fim)} · comparado com {dataBR(r.periodo.anterior_inicio)} a {dataBR(r.periodo.anterior_fim)}</> : "Carregando…"}
+            {r ? (r.periodo.inicio === r.periodo.fim
+              ? <>{dataBR(r.periodo.inicio)} · comparado com {dataBR(r.periodo.anterior_inicio)}</>
+              : <>{dataBR(r.periodo.inicio)} a {dataBR(r.periodo.fim)} · comparado com {dataBR(r.periodo.anterior_inicio)} a {dataBR(r.periodo.anterior_fim)}</>) : "Carregando…"}
           </div>
         </div>
         <SeletorPeriodo />
       </header>
+
+      <SemVendas />
 
       {erro ? <Erro mensagem={erro} tentar={recarregar} /> : null}
       {carregando && !r ? <Carregando altura={150} /> : null}

@@ -104,7 +104,7 @@ export default function Integracoes() {
               )}
               <div className="texto-ajuda">
                 {ultima ? <>Última busca: {ultima.replace("Atualizado ", "")}{ml.ultimo_resultado ? ` · ${ml.ultimo_resultado}` : ""}. </> : null}
-                A busca automática roda todo dia às 06:17 e traz os pedidos dos últimos 7 dias.
+                A busca automática roda a cada 12 horas (06:17 e 18:17) e traz os pedidos dos últimos 7 dias.
               </div>
             </div>
           </div>
@@ -114,7 +114,7 @@ export default function Integracoes() {
               <div>
                 <b>Falta um passo no servidor.</b> Para conectar e buscar vendas por aqui, o servidor precisa dos dados da aplicação do
                 Mercado Livre (as variáveis <code className="cod">ML_APP_ID</code>, <code className="cod">ML_CLIENT_SECRET</code> e{" "}
-                <code className="cod">ML_REDIRECT_URI</code> no Render). Enquanto isso, a busca automática diária continua funcionando.
+                <code className="cod">ML_REDIRECT_URI</code> no Render). Enquanto isso, a busca automática (a cada 12 horas) continua funcionando.
               </div>
             </div>
           ) : !ml.conectado ? (
@@ -157,7 +157,7 @@ export default function Integracoes() {
 
           {ml.conectado && ml.configurado ? (
             <div className="acoes" style={{ borderTop: "1px solid rgba(17,17,17,.06)", paddingTop: 12 }}>
-              <span className="texto-ajuda">Desconectar para também a busca automática diária, até você conectar de novo.</span>
+              <span className="texto-ajuda">Desconectar para também a busca automática, até você conectar de novo.</span>
               <BotaoRemover rotulo="Desconectar" descricao="Mercado Livre" aoConfirmar={async () => {
                 try {
                   await api.mlDesconectar();
