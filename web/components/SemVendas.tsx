@@ -39,13 +39,9 @@ export default function SemVendas() {
   if (!d) return null;
   if (d.minutos === null)
     return (
-      <section className="sem-vendas atencao" aria-label="Vendas novas da integração">
-        <div className="icone"><IconeRelogio cor="#8A6100" tam={22} /></div>
-        <div>
-          <div className="rot">Integração com o Mercado Livre</div>
-          <div className="val">Nenhuma venda registrada ainda</div>
-        </div>
-        <div className="det"><Link className="link" href="/integracoes">Ver integração</Link></div>
+      <section className="sem-vendas atencao" aria-label="Integração com o Mercado Livre">
+        <span className="msg"><IconeRelogio cor="#8A6100" tam={15} /><span>Integração com o Mercado Livre: <span className="val">nenhuma venda registrada ainda</span></span></span>
+        <span className="det"><Link className="link" href="/integracoes">Ver integração</Link></span>
       </section>
     );
 
@@ -54,18 +50,13 @@ export default function SemVendas() {
   const cor = tom === "alto" ? "#C62828" : tom === "atencao" ? "#8A6100" : "#00873F";
   const busca = textoAtualizado(d.ultima_busca);
   return (
-    <section className={`sem-vendas ${tom}`} aria-label="Vendas novas da integração" role={tom === "alto" ? "alert" : undefined}>
-      <div className="icone"><IconeRelogio cor={cor} tam={22} /></div>
-      <div>
-        <div className="rot">Sem vendas novas do Mercado Livre há</div>
-        <div className="val">{tempoDecorrido(minutos)}</div>
-      </div>
-      <div className="det">
-        Última venda: <b>{quandoBR(d.ultima_venda, d.agora)}</b>
-        <br />
-        {busca ? <>Última busca: {busca.replace("Atualizado ", "")} · </> : null}
-        <Link className="link" href="/integracoes">{tom === "ok" ? "Integração" : "Conferir integração"}</Link>
-      </div>
+    <section className={`sem-vendas ${tom}`} aria-label="Integração com o Mercado Livre" role={tom === "alto" ? "alert" : undefined}>
+      <span className="msg"><IconeRelogio cor={cor} tam={15} /><span>Sem integração com o Mercado Livre há <span className="val">{tempoDecorrido(minutos)}</span></span></span>
+      <span className="det">
+        Última venda: {quandoBR(d.ultima_venda, d.agora)}
+        {busca ? <> · Última busca: {busca.replace("Atualizado ", "")}</> : null}
+        {" · "}<Link className="link" href="/integracoes">{tom === "ok" ? "Integração" : "Conferir integração"}</Link>
+      </span>
     </section>
   );
 }
