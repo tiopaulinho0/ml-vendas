@@ -520,7 +520,8 @@ def painel_ads(conn, inicio, fim, conta=1):
                       "cartoes": {"gasto": gasto, "acos": None, "roas": None,
                                   "tacos": gasto / receita_total * 100 if receita_total else None,
                                   "receita_total": receita_total, "receita_ads": None, "fonte": "manual"},
-                      "alertas": [], "origem": None, "campanhas": [], "anuncios": [], "variacoes": []})
+                      "alertas": [], "origem": None, "campanhas": [], "anuncios": [], "variacoes": [],
+                      "produtos": []})
 
     # ---- totais do período
     gasto = float(dp["custo"].sum())
@@ -654,6 +655,27 @@ def painel_ads(conn, inicio, fim, conta=1):
                               "tacos": float(r.gasto) / receita_s * 100 if receita_s else None,
                               "acos_equilibrio": eq_sku.get(r.sku)})
 
+    # ---- por produto (SKU): todos os produtos com gasto real no período, com o lucro já descontando o gasto
+    produtos = []
+    if not a_sku.empty:
+        g_p = a_sku.groupby("sku").agg(gasto=("custo", "sum"), estimado=("estimado", "max"),
+                                       anuncios=("item_id", lambda x: sorted(set(x))))
+        pub_sku = a_sku.groupby("sku", as_index=False)["custo"].sum().rename(columns={"custo": "publicidade"})
+        rel = core.relatorio(vp, "Total", True, pub_sku.assign(_p=core._TOTAL)) if not vp.empty else pd.DataFrame()
+        rel = rel.set_index("sku") if not rel.empty else rel
+        fotos_sku = _fotos(conn, d)
+        for sku_, r in g_p.sort_values("gasto", ascending=False).iterrows():
+            x = rel.loc[sku_] if not rel.empty and sku_ in rel.index else None
+            receita_s = float(x["receita"]) if x is not None else 0.0
+            produtos.append({
+                "sku": sku_, "nome": d.nomes.get(sku_) if sku_ != core.SEM_VENDAS else "Anúncios sem vendas registradas",
+                "foto": fotos_sku.get(sku_), "anuncios": r["anuncios"], "gasto": float(r["gasto"]),
+                "estimado": bool(r["estimado"]), "unidades": int(x["unidades"]) if x is not None else 0,
+                "receita": receita_s, "tacos": float(r["gasto"]) / receita_s * 100 if receita_s else None,
+                "lucro": float(x["lucro_final"]) if x is not None and not int(x["sem_custo"]) else None,
+                "margem": float(x["margem"]) if x is not None and pd.notna(x["margem"]) else None,
+                "acos_equilibrio": eq_sku.get(sku_)})
+
     # ---- alertas
     alertas = []
     for c in campanhas:
@@ -677,7 +699,7 @@ def painel_ads(conn, inicio, fim, conta=1):
                         "itens": [{"item_id": a["item_id"], "titulo": a["titulo"], "gasto": a["gasto"]} for a in parados[:10]]})
 
     return limpo({**base, "tem_dados": True, "cartoes": cartoes, "alertas": alertas, "origem": origem,
-                  "campanhas": campanhas, "anuncios": anuncios, "variacoes": variacoes,
+                  "campanhas": campanhas, "anuncios": anuncios, "variacoes": variacoes, "produtos": produtos,
                   "variacoes_estimadas": any(x["estimado"] for x in variacoes)})
 
 

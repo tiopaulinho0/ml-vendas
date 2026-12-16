@@ -110,10 +110,6 @@ def criar(path, hoje=None, semente=42):
     for sku, _, _, custo, _ in PRODUTOS:
         if custo is not None:
             core.salvar_custo(conn, sku, custo, inicio.isoformat())
-    m = date(inicio.year, inicio.month, 1)
-    while m <= hoje:
-        core.salvar_publicidade(conn, m.strftime("%Y-%m"), 180.0)
-        m = (m + timedelta(days=32)).replace(day=1)
     core.salvar_imposto(conn, 6.0, inicio.isoformat())
     core.gravar_config(conn, "ml_ultima_sincronizacao", hoje.strftime("%d/%m/%Y") + " 06:17 (automática)")
     if os.environ.get("DEMO_SEM_ADS") != "1":

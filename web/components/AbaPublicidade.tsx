@@ -5,9 +5,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import SeletorPeriodo from "@/components/Periodo";
 import { Carregando, Erro, Foto, useDados } from "@/components/Estados";
-import { Aviso, BotaoRemover, hojeISO, lerNumero, nomeMes, paraCampo } from "@/components/Form";
+import { Aviso, lerNumero, paraCampo } from "@/components/Form";
 import { IconeAlerta, IconeInfo, IconeRelogio } from "@/components/Icones";
-import { api, avisarMudanca, type AlertaAds, type AnuncioAds, type CampanhaAds, type PainelAds, type SituacaoAds } from "@/lib/api";
+import { api, avisarMudanca, type ProdutoAds, type AlertaAds, type AnuncioAds, type CampanhaAds, type PainelAds, type SituacaoAds } from "@/lib/api";
 import { brl, dataBR, num, pct, textoAtualizado } from "@/lib/formato";
 import { usePeriodo } from "@/lib/periodo";
 import { useValores } from "@/lib/privacidade";
@@ -41,9 +41,8 @@ export default function AbaPublicidade() {
   const [d, erro, carregando, recarregar] = useDados(() => api.ads(p), [p.inicio, p.fim]);
   const [msg, setMsg] = useState<Msg>(null);
   const [buscando, setBuscando] = useState(false);
-  const [tabela, setTabela] = useState<"anuncios" | "campanhas" | "variacoes">("anuncios");
+  const [tabela, setTabela] = useState<"produtos" | "anuncios" | "campanhas" | "variacoes">("produtos");
   const [editando, setEditando] = useState<CampanhaAds | null>(null);
-  const [manual, setManual] = useState(false);
 
   const ativo = !!d?.integracao.conectado;
   const mudou = (texto: string) => {
@@ -105,8 +104,8 @@ export default function AbaPublicidade() {
           <section className="kpis" aria-label="Indicadores de publicidade">
             <Kpi rotulo="Gasto no período" valor={brlV(c!.gasto)} destaque
               sub={c!.fonte === "ml"
-                ? `${num(c!.cliques)} cliques · ${num(c!.impressoes)} impressões${c!.gasto_manual && c!.gasto_manual >= 0.01 ? ` · + ${brlV(c!.gasto_manual)} lançado à mão em dias sem dado` : ""}`
-                : "lançado à mão (sem dado do Product Ads)"} />
+                ? `${num(c!.cliques)} cliques · ${num(c!.impressoes)} impressões`
+                : "sem dado do Product Ads no período"} />
             <Kpi rotulo="ACOS médio" valor={pct(c!.acos)} sub={c!.receita_ads !== null ? `gasto ÷ ${brlV(c!.receita_ads)} vendidos pela publicidade` : "precisa dos dados do Product Ads"} />
             <Kpi rotulo="ROAS" valor={c!.roas === null ? "—" : `${c!.roas.toFixed(1).replace(".", ",")}×`} sub={c!.roas === null ? "precisa dos dados do Product Ads" : "vendas pela publicidade ÷ gasto"} />
             <Kpi rotulo="TACOS" valor={pct(c!.tacos)} sub={`publicidade ÷ receita total de ${brlV(c!.receita_total)}`} />
@@ -129,12 +128,13 @@ export default function AbaPublicidade() {
                   <div className="texto-ajuda">{dataBR(d.periodo.inicio)} a {dataBR(d.periodo.fim)}, como o Mercado Livre cobrou.</div>
                 </div>
                 <div className="seg" role="tablist" aria-label="Ver gasto por">
-                  {([["anuncios", "Por anúncio"], ["campanhas", "Por campanha"], ["variacoes", "Por variação"]] as const).map(([id, nome]) => (
+                  {([["produtos", "Por produto"], ["anuncios", "Por anúncio"], ["campanhas", "Por campanha"], ["variacoes", "Por variação"]] as const).map(([id, nome]) => (
                     <button key={id} type="button" role="tab" aria-selected={tabela === id} className={tabela === id ? "on" : ""} onClick={() => setTabela(id)}>{nome}</button>
                   ))}
                 </div>
               </div>
               {!ativo ? <div className="texto-ajuda" style={{ fontSize: 12 }}>Pausar, ativar e mudar orçamento ficam disponíveis com a integração do Mercado Livre ativa.</div> : null}
+              {tabela === "produtos" ? <TabelaProdutos itens={d.produtos ?? []} /> : null}
               {tabela === "anuncios" ? <TabelaAnuncios itens={d.anuncios} ativo={ativo} aoMudar={mudarAnuncio} /> : null}
               {tabela === "campanhas" ? <TabelaCampanhas itens={d.campanhas} ativo={ativo} editar={setEditando} /> : null}
               {tabela === "variacoes" ? <TabelaVariacoes d={d} /> : null}
@@ -143,13 +143,6 @@ export default function AbaPublicidade() {
 
           <Calculadora skus={d.skus} />
 
-          <section className="cartao" style={{ padding: 0 }}>
-            <button type="button" className="abre-fecha" aria-expanded={manual} onClick={() => setManual(!manual)}>
-              <span><b>Lançar gasto à mão</b><small>Para meses sem dado do Product Ads (antes da integração ou mais de 90 dias atrás)</small></span>
-              <span aria-hidden="true">{manual ? "−" : "+"}</span>
-            </button>
-          </section>
-          {manual ? <LancamentoManual aoMudar={recarregar} /> : null}
         </div>
       ) : null}
 
@@ -169,7 +162,7 @@ function SemDados({ d }: { d: PainelAds }) {
         <span>
           {!i.configurado || !i.conectado ? (
             <>Quando a integração com o Mercado Livre estiver ativa, o painel busca todo dia o gasto real de cada campanha e anúncio e
-              o lucro de cada produto passa a usar esse gasto. Até lá, os números abaixo vêm do que foi lançado à mão.{" "}
+              o lucro de cada produto passa a usar esse gasto.{" "}
               <Link className="link" href="/integracoes">Ver integração</Link></>
           ) : (
             <>A conta está conectada. Clique em <b>Atualizar do Mercado Livre</b> para buscar os últimos 90 dias.</>
@@ -329,6 +322,45 @@ function TabelaCampanhas({ itens, ativo, editar }: { itens: CampanhaAds[]; ativo
   );
 }
 
+function TabelaProdutos({ itens }: { itens: ProdutoAds[] }) {
+  const { brl: brlV } = useValores();
+  const [busca, setBusca] = useState("");
+  const lista = useMemo(() => {
+    const t = busca.trim().toLowerCase();
+    return t ? itens.filter((p) => `${p.sku} ${p.nome ?? ""} ${p.anuncios.join(" ")}`.toLowerCase().includes(t)) : itens;
+  }, [itens, busca]);
+  const tot = lista.reduce((s, p) => s + p.gasto, 0);
+  return (
+    <>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }}>
+        <input className="busca" type="search" placeholder="Buscar produto, SKU ou anúncio" aria-label="Buscar produto" value={busca} onChange={(e) => setBusca(e.target.value)} />
+        <span className="texto-ajuda">{num(lista.length)} produto{lista.length === 1 ? "" : "s"} com gasto · {brlV(tot)}</span>
+      </div>
+      <div className="tabela-caixa">
+        <table className="tb" style={{ minWidth: 900 }}>
+          <thead><tr><th>Produto</th><th className="n">Gasto</th><th className="n">Unid. vendidas</th><th className="n">Receita</th><th className="n">TACOS</th><th className="n">ACOS de equilíbrio</th><th className="n" title="Lucro do produto no período já descontando a publicidade">Lucro</th><th className="n">Margem</th></tr></thead>
+          <tbody>
+            {lista.map((p) => (
+              <tr key={p.sku}>
+                <td><div className="produto"><Foto url={p.foto} sku={p.sku} /><div><b>{p.nome ?? p.sku}</b><small>{p.sku} · {p.anuncios.join(", ")}</small></div></div></td>
+                <td className="n forte">{brlV(p.gasto)}{p.estimado ? <span className="texto-ajuda" title="Anúncio com várias variações: gasto dividido pela receita de cada uma"> *</span> : null}</td>
+                <td className="n">{num(p.unidades)}</td>
+                <td className="n">{brlV(p.receita)}</td>
+                <td className="n">{pct(p.tacos)}</td>
+                <td className="n">{p.acos_equilibrio === null ? <span className="texto-ajuda">sem custo</span> : pct(p.acos_equilibrio)}</td>
+                <td className={`n forte${p.lucro !== null && p.lucro < 0 ? " neg" : ""}`}>{p.lucro === null ? <span className="texto-ajuda" title="Há vendas sem custo cadastrado">—</span> : brlV(p.lucro)}</td>
+                <td className="n">{pct(p.margem)}</td>
+              </tr>
+            ))}
+            {!lista.length ? <tr><td colSpan={8} className="vazio">Nenhum produto com gasto em publicidade no período.</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+      {lista.some((p) => p.estimado) ? <div className="texto-ajuda" style={{ fontSize: 12 }}>* O Mercado Livre informa o gasto por anúncio; quando o anúncio tem várias variações, o gasto foi dividido pela receita de cada uma.</div> : null}
+    </>
+  );
+}
+
 function TabelaVariacoes({ d }: { d: PainelAds }) {
   const { brl: brlV } = useValores();
   return (
@@ -425,6 +457,8 @@ function EditarCampanha({ c, fechar, aoSalvar }: { c: CampanhaAds; fechar: () =>
 // ------------------------------------------------------------------ calculadora de ACOS de equilíbrio
 function Calculadora({ skus }: { skus: { sku: string; nome: string | null }[] }) {
   const [sku, setSku] = useState("");
+  const [texto, setTexto] = useState("");
+  const rotulo = (s: { sku: string; nome: string | null }) => (s.nome ? `${s.sku} · ${s.nome}` : s.sku);
   const [base] = useDados(() => (sku ? api.calculadoraBase(sku) : Promise.resolve(null)), [sku]);
   const [preco, setPreco] = useState("");
   const [custo, setCusto] = useState("");
@@ -464,10 +498,16 @@ function Calculadora({ skus }: { skus: { sku: string; nome: string | null }[] })
         <div className="texto-ajuda">O maior ACOS que o produto aguenta sem dar prejuízo: o que sobra do preço depois de tarifa, frete, custo vigente e imposto. Escolha o produto para preencher com o histórico dos últimos 90 dias; dá para mudar qualquer valor.</div>
       </div>
       <label className="campo" style={{ maxWidth: 520 }}>Produto
-        <select aria-label="Produto da calculadora" value={sku} onChange={(e) => setSku(e.target.value)}>
-          <option value="">Escolha um produto…</option>
-          {skus.map((s) => <option key={s.sku} value={s.sku}>{s.sku}{s.nome ? ` · ${s.nome}` : ""}</option>)}
-        </select>
+        <input aria-label="Produto da calculadora" list="calc-produtos" placeholder="Digite o SKU ou o nome do produto" value={texto}
+          onChange={(e) => {
+            const t = e.target.value;
+            setTexto(t);
+            const achado = skus.find((s) => rotulo(s) === t || s.sku.toLowerCase() === t.trim().toLowerCase());
+            if (achado) setSku(achado.sku);
+          }} />
+        <datalist id="calc-produtos">
+          {skus.map((s) => <option key={s.sku} value={rotulo(s)} />)}
+        </datalist>
       </label>
       <div className="campos">
         <label className="campo">Preço de venda (R$)<input inputMode="decimal" value={preco} onChange={(e) => setPreco(e.target.value)} placeholder="0,00" /></label>
@@ -494,124 +534,3 @@ function Calculadora({ skus }: { skus: { sku: string; nome: string | null }[] })
     </section>
   );
 }
-
-// ------------------------------------------------------------------ lançamento manual (sem dado do ML)
-function LancamentoManual({ aoMudar }: { aoMudar: () => void }) {
-  const [p, erro, carregando, recarregar] = useDados(() => api.publicidade(), []);
-  const [msg, setMsg] = useState<Msg>(null);
-  const [mes, setMes] = useState("");
-  const [alvo, setAlvo] = useState("");
-  const [valor, setValor] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-
-  const mesEscolhido = mes || hojeISO().slice(0, 7);
-  const existente = p?.itens.find((x) => x.mes === mesEscolhido && x.sku === alvo);
-  useEffect(() => {
-    setValor(existente ? paraCampo(existente.valor) : "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mesEscolhido, alvo, existente?.valor]);
-
-  if (erro) return <Erro mensagem={erro} tentar={recarregar} />;
-  if (!p) return <Carregando altura={320} />;
-  const v = lerNumero(valor);
-  const nomeAlvo = (sku: string, nome: string | null) => (sku ? `${sku}${nome ? ` · ${nome}` : ""}` : "Conta inteira");
-
-  async function salvar() {
-    setOcupado(true);
-    try {
-      await api.salvarPublicidade({ mes: mesEscolhido, sku: alvo, valor: v });
-      setMsg({ ok: true, texto: `Publicidade de ${nomeMes(mesEscolhido)} salva: ${brl(v)}.` });
-      recarregar();
-      aoMudar();
-    } catch (e) {
-      setMsg({ ok: false, texto: erroTexto(e) });
-    } finally {
-      setOcupado(false);
-    }
-  }
-
-  return (
-    <>
-      <Aviso msg={msg} />
-      <div className="linha">
-        <section className="cartao col-2" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div>
-            <h2>Lançar gasto à mão</h2>
-            <div className="texto-ajuda">
-              Só vale para os dias sem dado do Product Ads (antes da integração, ou mais de 90 dias atrás): nos dias com
-              dado do Mercado Livre, o painel usa o gasto real de cada anúncio e ignora o lançamento manual. No Mercado Livre, abra <b>Publicidade → Product Ads</b>, escolha o mês e veja o <b>investimento</b>. Lance o total do mês para a
-              conta inteira: o painel divide entre os produtos pela receita de cada um. Se uma campanha for de um produto só, lance esse
-              valor no produto e deixe na conta inteira só o restante, para não contar duas vezes.
-            </div>
-          </div>
-          <div className="campos">
-            <label className="campo">Mês
-              <select value={mesEscolhido} onChange={(e) => setMes(e.target.value)}>
-                {p.meses.map((m) => <option key={m} value={m}>{nomeMes(m)}</option>)}
-              </select>
-            </label>
-            <label className="campo" style={{ gridColumn: "span 2" }}>Aplicar a
-              <select value={alvo} onChange={(e) => setAlvo(e.target.value)}>
-                <option value="">Conta inteira (dividido pela receita de cada produto)</option>
-                {p.skus.map((s) => <option key={s.sku} value={s.sku}>{nomeAlvo(s.sku, s.nome)}</option>)}
-              </select>
-            </label>
-            <label className="campo">Valor do mês (R$)
-              <input inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} />
-            </label>
-          </div>
-          {existente ? <div className="texto-ajuda">Já há {brl(existente.valor)} lançado para esse mês e destino. Salvar vai substituir o valor.</div> : null}
-          <div><button type="button" className="botao" disabled={!(v > 0) || ocupado} onClick={salvar}>{ocupado ? "Salvando…" : "Salvar publicidade"}</button></div>
-        </section>
-
-        <section className="cartao col-1" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <h2>Por mês</h2>
-          {p.por_mes.length ? (
-            <table className="tb">
-              <thead><tr><th>Mês</th><th className="n">Investido</th><th className="n" title="Publicidade ÷ receita do mês">TACoS</th></tr></thead>
-              <tbody>
-                {p.por_mes.map((x) => (
-                  <tr key={x.mes}><td>{nomeMes(x.mes)}</td><td className="n forte">{brl(x.total)}</td><td className="n">{pct(x.tacos)}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          ) : <div className="texto-ajuda">Nada lançado ainda.</div>}
-          <div className="texto-ajuda" style={{ fontSize: 12 }}>TACoS = quanto da receita do mês foi para publicidade.</div>
-        </section>
-      </div>
-
-      <section className="cartao" style={{ display: "flex", flexDirection: "column", gap: 8, opacity: carregando ? 0.6 : 1 }}>
-        <h2>Lançamentos</h2>
-        {p.itens.length ? (
-          <div className="tabela-caixa">
-            <table className="tb" style={{ minWidth: 520 }}>
-              <thead><tr><th>Mês</th><th>Aplicado a</th><th className="n">Valor</th><th><span className="sr">Ações</span></th></tr></thead>
-              <tbody>
-                {p.itens.map((x) => (
-                  <tr key={x.id}>
-                    <td>{nomeMes(x.mes)}</td>
-                    <td>{nomeAlvo(x.sku, x.nome)}</td>
-                    <td className="n forte">{brl(x.valor)}</td>
-                    <td className="n">
-                      <BotaoRemover descricao={`${nomeMes(x.mes)}, ${nomeAlvo(x.sku, x.nome)}`} aoConfirmar={async () => {
-                        try {
-                          await api.apagarPublicidade(x.id);
-                          setMsg({ ok: true, texto: "Lançamento removido." });
-                          recarregar();
-                          aoMudar();
-                        } catch (e) {
-                          setMsg({ ok: false, texto: erroTexto(e) });
-                        }
-                      }} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <div className="texto-ajuda">Nenhum gasto com publicidade lançado ainda.</div>}
-      </section>
-    </>
-  );
-}
-

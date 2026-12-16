@@ -37,33 +37,51 @@ def _diario():
 
 
 class _AdsFalso:
+    """Product Ads simulado. 'formato' = qual formato de endereço existe (os outros dão 404, como no ML)."""
     puts = []
+    formato = "/advertising/advertisers/"
+    escrita = "/advertising/MLB/product_ads/"
 
     def __init__(self, conn=None, cfg=None):
         pass
 
     def get(self, caminho, params=None, headers=None):
+        import ml_api
         params = params or {}
         if caminho == "/advertising/advertisers":
             return {"advertisers": [{"advertiser_id": 555, "site_id": "MLB"}]}
+        if not caminho.startswith(self.formato):
+            raise ml_api.ErroML(f"Erro 404 em {caminho}: No static resource for request "
+                                f"'https://api.mercadolibre.com{caminho}?access_token=APP_USR-123-456-abc'", 404)
         off = params.get("offset", 0)
-        if caminho.endswith("/advertisers/555/product_ads/campaigns"):
+        if caminho.endswith("/555/product_ads/campaigns"):
             res = [{"id": 11, "name": "Bonés e relógios", "status": "active", "budget": 10, "acos_target": 20,
                     "strategy": "profitability"},
                    {"id": 12, "name": "Teste", "status": "active", "budget": 1, "acos_target": 15}]
-        elif caminho.endswith("/advertisers/555/product_ads/ads"):
-            if params.get("aggregation_type") == "DAILY":
-                res = _diario()
+        elif caminho.endswith("/555/product_ads/items"):
+            if params.get("aggregation_type") == "DAILY":  # como no ML: linhas diárias sem o item_id
+                res = [{"date": x["date"], **x["metrics"]} for x in _diario() if x["item_id"] == params["filters[item_id]"]]
             else:
-                res = [{"item_id": "MLB107", "campaign_id": 11, "title": "Boné e relógio (exemplo)", "status": "active"},
-                       {"item_id": "MLB108", "campaign_id": 12, "title": "Produto sem custo (exemplo)", "status": "active"},
-                       {"item_id": "MLB999", "campaign_id": 12, "title": "Nunca vendeu (exemplo)", "status": "active"}]
+                tot = {}
+                for x in _diario():
+                    tot[x["item_id"]] = tot.get(x["item_id"], 0) + x["metrics"]["cost"]
+                res = [{"item_id": "MLB107", "campaign_id": 11, "title": "Boné e relógio (exemplo)", "status": "active",
+                        "metrics": {"cost": tot["MLB107"]}},
+                       {"item_id": "MLB108", "campaign_id": 12, "title": "Produto sem custo (exemplo)", "status": "active",
+                        "metrics": {"cost": tot["MLB108"]}},
+                       {"item_id": "MLB999", "campaign_id": 12, "title": "Nunca vendeu (exemplo)", "status": "active",
+                        "metrics": {"cost": tot["MLB999"]}},
+                       {"item_id": "MLB555", "campaign_id": 12, "title": "Sem gasto (exemplo)", "status": "paused",
+                        "metrics": {"cost": 0}}]
         else:
             raise AssertionError(caminho)
         lim = params.get("limit", 50)
         return {"paging": {"total": len(res), "offset": off, "limit": lim}, "results": res[off:off + lim]}
 
     def put(self, caminho, corpo, headers=None):
+        import ml_api
+        if not caminho.startswith(self.escrita):
+            raise ml_api.ErroML(f"Erro 404 em {caminho}: not_found", 404)
         type(self).puts.append((caminho, corpo, headers))
         return {}
 
@@ -122,7 +140,7 @@ def test_sincronizar(amb, monkeypatch):
     _conectar_falso(monkeypatch)
     conn = core.conectar(path=DB)
     r = ml_api.sincronizar_ads(conn, {}, date(2026, 11, 1), date(2026, 11, 30), hoje=date(2026, 12, 10))
-    assert r["campanhas"] == 2 and r["anuncios"] == 3 and r["gasto"] == pytest.approx(68.0)
+    assert r["campanhas"] == 2 and r["anuncios"] == 4 and r["gasto"] == pytest.approx(68.0)
     assert core.cobertura_ads(conn) == {"inicio": "2026-11-01", "fim": "2026-11-30"}
     # só os últimos 90 dias existem no Product Ads
     with pytest.raises(ml_api.ErroML):
@@ -177,6 +195,13 @@ def test_painel_publicidade(amb):
     assert var["BONE-PT"]["acos_equilibrio"] == pytest.approx(25.0)
     assert r["variacoes_estimadas"] is True
 
+    prod = {x["sku"]: x for x in r["produtos"]}
+    assert set(prod) == {"BONE-PT", "RELOGIO", "SEMCUSTO", "(sem vendas no período)"}
+    assert sum(x["gasto"] for x in r["produtos"]) == pytest.approx(68.0)
+    # boné: R$ 150 de lucro nas 10 vendas, menos R$ 8 do cancelamento, menos a parte dele no MLB107
+    assert prod["BONE-PT"]["lucro"] == pytest.approx(142 - 60 * 600 / 1100, abs=0.01)
+    assert prod["SEMCUSTO"]["lucro"] is None and prod["BONE-PT"]["estimado"] is True
+
     tipos = {a["tipo"] for a in r["alertas"]}
     assert {"orcamento", "acos_alto", "sem_vendas"} <= tipos
 
@@ -203,14 +228,14 @@ def test_mudar_campanha_e_anuncio(amb, monkeypatch):
     _AdsFalso.puts.clear()
     r = cli.post("/api/publicidade/ads/campanhas/11", json={"orcamento": 15, "acos_alvo": 18}, headers=h)
     assert r.status_code == 200, r.text
-    assert _AdsFalso.puts[-1] == ("/marketplace/advertising/MLB/product_ads/campaigns/11",
+    assert _AdsFalso.puts[-1] == ("/advertising/MLB/product_ads/campaigns/11",
                                   {"budget": 15, "acos_target": 18}, {"api-version": "2"})
     camp = {x["campanha_id"]: x for x in cli.get("/api/publicidade/ads", params=NOV, headers=h).json()["campanhas"]}
     assert camp["11"]["orcamento"] == 15 and camp["11"]["acos_alvo"] == 18
 
     assert cli.post("/api/publicidade/ads/campanhas/11", json={"status": "paused"}, headers=h).status_code == 200
     assert cli.post("/api/publicidade/ads/anuncios/MLB999", json={"status": "paused"}, headers=h).status_code == 200
-    assert _AdsFalso.puts[-1][0] == "/marketplace/advertising/MLB/product_ads/ads/MLB999?channel=marketplace"
+    assert _AdsFalso.puts[-1][0] == "/advertising/MLB/product_ads/ads/MLB999"
     r = cli.get("/api/publicidade/ads", params=NOV, headers=h).json()
     assert {a["item_id"]: a["status"] for a in r["anuncios"]}["MLB999"] == "paused"
     assert {c["campanha_id"]: c["status"] for c in r["campanhas"]}["11"] == "paused"
@@ -229,3 +254,37 @@ def test_calculadora_acos_equilibrio():
     # boné: R$ 60, tarifa 14%, frete R$ 8, custo R$ 25, imposto 6% → sobra R$ 15 = 25%
     assert core.acos_equilibrio_simples(60, 25, comissao=14, frete=8, imposto=6) == pytest.approx(25.0)
     assert core.acos_equilibrio_simples(0, 25) is None
+
+
+def test_outro_formato_de_endereco_e_erro_sem_token(amb, monkeypatch):
+    """Se o ML só responde no formato com o site no caminho, o painel acha sozinho e guarda; e nenhuma
+    mensagem de erro mostra o token de acesso."""
+    import core
+    import ml_api
+    _conectar_falso(monkeypatch)
+    conn = core.conectar(path=DB)
+    core.apagar_config(conn, ml_api.ROTA_ADS)
+    monkeypatch.setattr(_AdsFalso, "formato", "/advertising/MLB/advertisers/")
+    r = ml_api.sincronizar_ads(conn, {}, date(2026, 11, 1), date(2026, 11, 30), hoje=date(2026, 12, 10))
+    assert r["gasto"] == pytest.approx(68.0)
+    assert '"campanhas": 1' in core.ler_config(conn, ml_api.ROTA_ADS)
+    monkeypatch.setattr(_AdsFalso, "formato", "/nenhum/")
+    with pytest.raises(ml_api.ErroML) as e:
+        ml_api.sincronizar_ads(conn, {}, date(2026, 11, 1), date(2026, 11, 30), hoje=date(2026, 12, 10))
+    assert "APP_USR" not in str(e.value) and "access_token=***" in str(e.value)
+    core.apagar_config(conn, ml_api.ROTA_ADS)
+    assert "APP_USR" not in str(ml_api.ErroML("x?access_token=APP_USR-1-2-abc&y=1 Bearer APP_USR-9"))
+
+
+def test_arquivar_lancamentos_manuais_guarda_copia(amb):
+    import core
+    cli, h = amb
+    conn = core.conectar(path=DB)
+    assert core.arquivar_publicidade_manual(conn) == 2
+    assert conn.df("SELECT COUNT(*) AS n FROM publicidade")["n"].iloc[0] == 0
+    copia = conn.df("SELECT mes, valor FROM publicidade_backup_manual ORDER BY mes")
+    assert list(zip(copia["mes"], copia["valor"])) == [("2026-10", 100.0), ("2026-11", 60.0)]
+    # sem lançamento manual: outubro (sem dado do Product Ads) fica sem publicidade
+    out = cli.get("/api/resumo", params={"inicio": "2026-10-01", "fim": "2026-10-31"}, headers=h).json()
+    assert out["totais"]["publicidade"] == 0
+    assert cli.get("/api/resumo", params=NOV, headers=h).json()["totais"]["publicidade"] == pytest.approx(68.0)

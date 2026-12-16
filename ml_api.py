@@ -15,6 +15,7 @@ relatório Excel: ele substitui as vendas que vieram pela API.
 import base64
 import hashlib
 import json
+import re
 import secrets as _secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,8 +42,19 @@ STATUS = {"paid": "Paga", "cancelled": "Cancelada", "confirmed": "Confirmada",
           "pending_cancel": "Cancelamento pendente", "invalid": "Inválida"}
 
 
+_SEGREDOS = re.compile(r"(access_token|refresh_token|client_secret|code_verifier|code)=[^&\s'\"]+|"
+                       r"(APP_USR|TG)-[A-Za-z0-9-]+|Bearer\s+[A-Za-z0-9._-]+", re.I)
+
+
+def sem_segredos(texto):
+    """Tira tokens e segredos de um texto (o ML às vezes devolve a URL pedida, com o token, na mensagem de erro)."""
+    return _SEGREDOS.sub(lambda m: (m.group(1) + "=***") if m.group(1) else "***", str(texto))
+
+
 class ErroML(Exception):
-    pass
+    def __init__(self, mensagem="", status=None):
+        super().__init__(sem_segredos(mensagem))
+        self.status = status
 
 
 # --------------------------------------------------------------------------- autorização
@@ -166,7 +178,7 @@ class Cliente:
                     core.gravar_config(self.conn, TOKENS, json.dumps(t))
                 continue
             if r.status_code not in (200, 201, 204):
-                raise ErroML(f"Erro {r.status_code} em {caminho}: {r.text[:300]}")
+                raise ErroML(f"Erro {r.status_code} em {caminho.split('?')[0]}: {r.text[:300]}", r.status_code)
             try:
                 dados = r.json() if r.content else {}
             except ValueError:
@@ -487,8 +499,53 @@ METRICAS_ADS = ("clicks,prints,cost,acos,units_quantity,direct_units_quantity,in
 V2 = {"api-version": "2"}
 
 
-def _mkt(caminho):
-    return f"/marketplace/advertising/{SITE}{caminho}"
+# O ML tem mais de um formato de endereço para o Product Ads (o documentado para o Brasil, o com o site no
+# caminho e o do "marketplace"). O painel tenta na ordem e guarda o que funcionou (ROTA_ADS) para as próximas.
+ROTA_ADS = "ml_ads_rota"
+LEITURA = {  # nome -> formatos (adv = advertiser_id)
+    "campanhas": ["/advertising/advertisers/{adv}/product_ads/campaigns",
+                  "/advertising/{site}/advertisers/{adv}/product_ads/campaigns",
+                  "/marketplace/advertising/{site}/advertisers/{adv}/product_ads/campaigns"],
+    "anuncios": ["/advertising/advertisers/{adv}/product_ads/items",
+                 "/advertising/{site}/advertisers/{adv}/product_ads/items",
+                 "/marketplace/advertising/{site}/advertisers/{adv}/product_ads/ads"],
+}
+ESCRITA = {
+    "campanha": ["/advertising/{site}/product_ads/campaigns/{id}",
+                 "/advertising/product_ads/campaigns/{id}",
+                 "/marketplace/advertising/{site}/product_ads/campaigns/{id}"],
+    "anuncio": ["/advertising/{site}/product_ads/ads/{id}",
+                "/advertising/product_ads/items/{id}",
+                "/marketplace/advertising/{site}/product_ads/ads/{id}?channel=marketplace"],
+}
+
+
+def _rota_inexistente(e):
+    """404 de endereço que não existe (e não 'Product Ads desativado', que também é 404)."""
+    t = str(e).lower()
+    return getattr(e, "status", None) == 404 and "permission" not in t
+
+
+def _tentar(conn, grupo, nome, chamar, **valores):
+    """Chama 'chamar(caminho)' com os formatos de endereço do grupo até um responder."""
+    formatos = grupo[nome]
+    salvo = json.loads(core.ler_config(conn, ROTA_ADS) or "{}")
+    ordem = sorted(range(len(formatos)), key=lambda i: i != salvo.get(nome))
+    erro = None
+    for i in ordem:
+        caminho = formatos[i].format(site=SITE, **valores)
+        try:
+            r = chamar(caminho)
+        except ErroML as e:
+            if _rota_inexistente(e):
+                erro = e
+                continue
+            raise
+        if salvo.get(nome) != i:
+            salvo[nome] = i
+            core.gravar_config(conn, ROTA_ADS, json.dumps(salvo))
+        return r
+    raise ErroML(f"O Mercado Livre não encontrou o endereço do Product Ads ({nome}). Detalhe: {erro}", 404)
 
 
 def anunciante(conn, cli):
@@ -499,9 +556,9 @@ def anunciante(conn, cli):
     try:
         r = cli.get("/advertising/advertisers", {"product_id": "PADS"}, headers={"Api-Version": "1"})
     except ErroML as e:
-        if "404" in str(e) or "403" in str(e):
+        if e.status in (403, 404):
             raise ErroML("O Product Ads não está ativo nesta conta do Mercado Livre (ou o app não tem permissão de "
-                         "publicidade). Ative em Mercado Livre → Publicidade.") from None
+                         "publicidade). Ative em Mercado Livre → Publicidade.", e.status) from None
         raise
     lista = r.get("advertisers") or []
     if not lista:
@@ -545,7 +602,10 @@ def _linha_diaria(x, item_id=None, campanha_id=None):
 
 def sincronizar_ads(conn, cfg, inicio, fim, progresso=None, cli=None, hoje=None):
     """Busca campanhas, anúncios e o gasto diário de cada anúncio em [inicio, fim] (no máximo os últimos
-    90 dias) e grava no banco (core.gravar_ads). Devolve um resumo."""
+    90 dias) e grava no banco (core.gravar_ads). Devolve um resumo.
+
+    A lista de anúncios com aggregation_type=DAILY não diz de qual anúncio é cada linha; por isso o gasto
+    diário é pedido anúncio por anúncio (filters[item_id]), só para os que gastaram no período."""
     cli = cli or Cliente(conn, cfg)
     hoje = hoje or datetime.now(BRT).date()
     inicio = max(pd.Timestamp(inicio).date(), hoje - timedelta(days=MAX_DIAS_ADS - 1))
@@ -554,35 +614,35 @@ def sincronizar_ads(conn, cfg, inicio, fim, progresso=None, cli=None, hoje=None)
         raise ErroML("O Product Ads só guarda os últimos 90 dias.")
     adv = anunciante(conn, cli)
     datas = {"date_from": f"{inicio:%Y-%m-%d}", "date_to": f"{fim:%Y-%m-%d}"}
-    camps = _paginas(cli, _mkt(f"/advertisers/{adv}/product_ads/campaigns"), {})
+
+    camps = _tentar(conn, LEITURA, "campanhas", lambda c: _paginas(cli, c, {}), adv=adv)
     campanhas = [{"campanha_id": str(c.get("id")), "nome": c.get("name"), "status": c.get("status"),
                   "orcamento": c.get("budget"), "acos_alvo": c.get("acos_target"), "estrategia": c.get("strategy")}
                  for c in camps if c.get("id") is not None]
     if progresso:
         progresso(f"Product Ads: {len(campanhas)} campanha(s)")
-    ads = _paginas(cli, _mkt(f"/advertisers/{adv}/product_ads/ads"), {"filters[channel]": "marketplace"})
-    anuncios = [{"item_id": str(a.get("item_id") or a.get("id")), "campanha_id": a.get("campaign_id") or None,
+    caminho_ads = []
+    ads = _tentar(conn, LEITURA, "anuncios",
+                  lambda c: caminho_ads.append(c) or _paginas(cli, c, {**datas, "metrics": METRICAS_ADS}), adv=adv)
+    caminho_ads = caminho_ads[-1]
+    anuncios = [{"item_id": str(a.get("item_id") or a.get("id")),
+                 "campanha_id": str(a["campaign_id"]) if a.get("campaign_id") else None,
                  "titulo": a.get("title"), "status": a.get("status"), "preco": a.get("price"),
-                 "foto": (a.get("thumbnail") or "").replace("http://", "https://", 1) or None}
+                 "foto": (a.get("thumbnail") or "").replace("http://", "https://", 1) or None,
+                 "_custo": _f((a.get("metrics") or {}).get("cost"))}
                 for a in ads if a.get("item_id") or a.get("id")]
-    camp_do_item = {a["item_id"]: a["campanha_id"] for a in anuncios}
     if progresso:
         progresso(f"Product Ads: {len(anuncios)} anúncio(s)")
-    linhas = _paginas(cli, _mkt(f"/advertisers/{adv}/product_ads/ads"),
-                      {**datas, "metrics": METRICAS_ADS, "aggregation_type": "DAILY", "filters[channel]": "marketplace"})
-    diario = [_linha_diaria(x) for x in linhas]
-    if diario and not all(d["item_id"] and d["dia"] for d in diario):
-        # a lista diária não trouxe o anúncio de cada linha: consulta anúncio por anúncio
-        diario = []
-        for i, a in enumerate(anuncios, 1):
-            r = cli.get(_mkt(f"/product_ads/ads/{a['item_id']}"),
-                        {**datas, "metrics": METRICAS_ADS, "aggregation_type": "DAILY"}, headers=V2)
-            for x in (r.get("results") or r.get("metrics") or []):
-                diario.append(_linha_diaria(x, a["item_id"], a["campanha_id"]))
-            if progresso and i % 20 == 0:
-                progresso(f"Product Ads: gasto diário de {i} de {len(anuncios)} anúncios")
-    for d in diario:
-        d["campanha_id"] = d["campanha_id"] or camp_do_item.get(d["item_id"])
+    diario = []
+    com_gasto = [a for a in anuncios if a["_custo"] > 0]
+    for i, a in enumerate(com_gasto, 1):
+        linhas = _paginas(cli, caminho_ads, {**datas, "metrics": METRICAS_ADS, "aggregation_type": "DAILY",
+                                             "filters[item_id]": a["item_id"]})
+        diario += [_linha_diaria(x, a["item_id"], a["campanha_id"]) for x in linhas]
+        if progresso and (i % 20 == 0 or i == len(com_gasto)):
+            progresso(f"Product Ads: gasto diário de {i} de {len(com_gasto)} anúncios")
+    for a in anuncios:
+        a.pop("_custo", None)
     diario = [d for d in diario if d["item_id"] and d["dia"]]
     core.gravar_ads(conn, campanhas, anuncios, diario, inicio, fim)
     quando = datetime.now(BRT).strftime("%d/%m/%Y %H:%M")
@@ -597,7 +657,7 @@ def alterar_campanha(conn, cfg, campanha_id, orcamento=None, acos_alvo=None, sta
     if not corpo:
         raise ErroML("Nada para alterar.")
     cli = cli or Cliente(conn, cfg)
-    cli.put(_mkt(f"/product_ads/campaigns/{campanha_id}"), corpo, headers=V2)
+    _tentar(conn, ESCRITA, "campanha", lambda c: cli.put(c, corpo, headers=V2), id=campanha_id)
     core.atualizar_campanha_local(conn, campanha_id, orcamento=orcamento, acos_alvo=acos_alvo, status=status)
     return corpo
 
@@ -605,6 +665,6 @@ def alterar_campanha(conn, cfg, campanha_id, orcamento=None, acos_alvo=None, sta
 def alterar_anuncio(conn, cfg, item_id, status, cli=None):
     """Pausa (paused) ou ativa (active) a publicidade de um anúncio no Mercado Livre."""
     cli = cli or Cliente(conn, cfg)
-    cli.put(_mkt(f"/product_ads/ads/{item_id}?channel=marketplace"), {"status": status}, headers=V2)
+    _tentar(conn, ESCRITA, "anuncio", lambda c: cli.put(c, {"status": status}, headers=V2), id=item_id)
     core.atualizar_anuncio_local(conn, item_id, status)
     return {"status": status}

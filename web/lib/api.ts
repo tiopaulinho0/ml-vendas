@@ -308,6 +308,21 @@ export type AlertaAds =
   | { tipo: "sem_vendas"; nivel: string; quantidade: number; gasto: number; itens: ItemAlerta[] }
   | { tipo: "parou_de_vender"; nivel: string; quantidade: number; dias: number; itens: ItemAlerta[] };
 
+export type ProdutoAds = {
+  sku: string;
+  nome: string | null;
+  foto: string | null;
+  anuncios: string[];
+  gasto: number;
+  estimado: boolean;
+  unidades: number;
+  receita: number;
+  tacos: number | null;
+  lucro: number | null;
+  margem: number | null;
+  acos_equilibrio: number | null;
+};
+
 export type PainelAds = {
   periodo: { inicio: string; fim: string };
   integracao: { configurado: boolean; conectado: boolean; ultima_busca: string | null };
@@ -332,6 +347,7 @@ export type PainelAds = {
   campanhas: CampanhaAds[];
   anuncios: AnuncioAds[];
   variacoes: VariacaoAds[];
+  produtos?: ProdutoAds[];
   variacoes_estimadas?: boolean;
 };
 

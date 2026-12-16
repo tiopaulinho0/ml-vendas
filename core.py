@@ -796,6 +796,21 @@ def apagar_publicidade(conn, pub_id):
     conn.commit()
 
 
+def arquivar_publicidade_manual(conn):
+    """Tira do cálculo todos os lançamentos manuais de publicidade da conta, guardando antes uma cópia em
+    publicidade_backup_manual (com a data em que foram arquivados). Devolve quantos foram arquivados."""
+    real = "DOUBLE PRECISION" if conn.pg else "REAL"
+    conn.execute(f"CREATE TABLE IF NOT EXISTS publicidade_backup_manual(id BIGINT, conta_id BIGINT, mes TEXT, sku TEXT, "
+                 f"valor {real}, criado_em TEXT, arquivado_em TEXT)")
+    n = int(conn.df("SELECT COUNT(*) AS n FROM publicidade WHERE conta_id=?", (conn.conta,))["n"].iloc[0])
+    agora = datetime.now().isoformat(timespec="seconds")
+    conn.execute("INSERT INTO publicidade_backup_manual(id, conta_id, mes, sku, valor, criado_em, arquivado_em) "
+                 "SELECT id, conta_id, mes, sku, valor, criado_em, ? FROM publicidade WHERE conta_id=?", (agora, conn.conta))
+    conn.execute("DELETE FROM publicidade WHERE conta_id=?", (conn.conta,))
+    conn.commit()
+    return n
+
+
 def listar_publicidade(conn):
     return conn.df("SELECT id, mes, sku, valor FROM publicidade WHERE conta_id=? ORDER BY mes DESC, sku", (conn.conta,))
 
