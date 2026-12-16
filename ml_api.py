@@ -501,21 +501,23 @@ V2 = {"api-version": "2"}
 
 # O ML tem mais de um formato de endereço para o Product Ads (o documentado para o Brasil, o com o site no
 # caminho e o do "marketplace"). O painel tenta na ordem e guarda o que funcionou (ROTA_ADS) para as próximas.
-ROTA_ADS = "ml_ads_rota"
+ROTA_ADS = "ml_ads_rota2"
+# Desde 27/05/2026 o ML desligou os endereços antigos (/advertising/advertisers/{id}/product_ads/...); os
+# novos têm o site no caminho e terminam em /search (api-version: 2). Os antigos ficam como reserva.
 LEITURA = {  # nome -> formatos (adv = advertiser_id)
-    "campanhas": ["/advertising/advertisers/{adv}/product_ads/campaigns",
-                  "/advertising/{site}/advertisers/{adv}/product_ads/campaigns",
+    "campanhas": ["/advertising/{site}/advertisers/{adv}/product_ads/campaigns/search",
+                  "/advertising/advertisers/{adv}/product_ads/campaigns/search",
+                  "/advertising/advertisers/{adv}/product_ads/campaigns",
                   "/marketplace/advertising/{site}/advertisers/{adv}/product_ads/campaigns"],
-    "anuncios": ["/advertising/advertisers/{adv}/product_ads/items",
-                 "/advertising/{site}/advertisers/{adv}/product_ads/items",
+    "anuncios": ["/advertising/{site}/advertisers/{adv}/product_ads/ads/search",
+                 "/advertising/advertisers/{adv}/product_ads/ads/search",
+                 "/advertising/advertisers/{adv}/product_ads/items",
                  "/marketplace/advertising/{site}/advertisers/{adv}/product_ads/ads"],
 }
 ESCRITA = {
     "campanha": ["/advertising/{site}/product_ads/campaigns/{id}",
-                 "/advertising/product_ads/campaigns/{id}",
                  "/marketplace/advertising/{site}/product_ads/campaigns/{id}"],
     "anuncio": ["/advertising/{site}/product_ads/ads/{id}",
-                "/advertising/product_ads/items/{id}",
                 "/marketplace/advertising/{site}/product_ads/ads/{id}?channel=marketplace"],
 }
 
@@ -531,21 +533,22 @@ def _tentar(conn, grupo, nome, chamar, **valores):
     formatos = grupo[nome]
     salvo = json.loads(core.ler_config(conn, ROTA_ADS) or "{}")
     ordem = sorted(range(len(formatos)), key=lambda i: i != salvo.get(nome))
-    erro = None
+    tentados = []
     for i in ordem:
         caminho = formatos[i].format(site=SITE, **valores)
         try:
             r = chamar(caminho)
         except ErroML as e:
             if _rota_inexistente(e):
-                erro = e
+                tentados.append(caminho.split("?")[0])
                 continue
             raise
         if salvo.get(nome) != i:
             salvo[nome] = i
             core.gravar_config(conn, ROTA_ADS, json.dumps(salvo))
         return r
-    raise ErroML(f"O Mercado Livre não encontrou o endereço do Product Ads ({nome}). Detalhe: {erro}", 404)
+    raise ErroML(f"O Mercado Livre não encontrou o endereço do Product Ads ({nome}). Endereços tentados, todos com "
+                 f"erro 404: {'; '.join(tentados)}", 404)
 
 
 def anunciante(conn, cli):
@@ -638,7 +641,17 @@ def sincronizar_ads(conn, cfg, inicio, fim, progresso=None, cli=None, hoje=None)
     for i, a in enumerate(com_gasto, 1):
         linhas = _paginas(cli, caminho_ads, {**datas, "metrics": METRICAS_ADS, "aggregation_type": "DAILY",
                                              "filters[item_id]": a["item_id"]})
-        diario += [_linha_diaria(x, a["item_id"], a["campanha_id"]) for x in linhas]
+        dias_item = [_linha_diaria(x, a["item_id"], a["campanha_id"]) for x in linhas]
+        if not any(d["dia"] for d in dias_item):
+            # o ML não devolveu o dia a dia: espalha o total do período igualmente pelos dias (aproximação)
+            n = (fim - inicio).days + 1
+            tot = {k: sum(_f(d[k]) for d in dias_item) for k in ("custo", "cliques", "impressoes", "unidades", "receita")}
+            if not tot["custo"]:
+                tot["custo"] = a["_custo"]
+            dias_item = [{"item_id": a["item_id"], "dia": f"{inicio + timedelta(days=k):%Y-%m-%d}", "campanha_id": a["campanha_id"],
+                          "custo": tot["custo"] / n, "cliques": 0, "impressoes": 0, "unidades": 0, "receita": tot["receita"] / n,
+                          "unidades_organicas": 0} for k in range(n)]
+        diario += dias_item
         if progresso and (i % 20 == 0 or i == len(com_gasto)):
             progresso(f"Product Ads: gasto diário de {i} de {len(com_gasto)} anúncios")
     for a in anuncios:

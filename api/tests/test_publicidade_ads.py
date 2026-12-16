@@ -39,7 +39,7 @@ def _diario():
 class _AdsFalso:
     """Product Ads simulado. 'formato' = qual formato de endereço existe (os outros dão 404, como no ML)."""
     puts = []
-    formato = "/advertising/advertisers/"
+    formato = "/advertising/MLB/advertisers/"
     escrita = "/advertising/MLB/product_ads/"
 
     def __init__(self, conn=None, cfg=None):
@@ -54,11 +54,11 @@ class _AdsFalso:
             raise ml_api.ErroML(f"Erro 404 em {caminho}: No static resource for request "
                                 f"'https://api.mercadolibre.com{caminho}?access_token=APP_USR-123-456-abc'", 404)
         off = params.get("offset", 0)
-        if caminho.endswith("/555/product_ads/campaigns"):
+        if caminho.endswith("/555/product_ads/campaigns/search") or caminho.endswith("/555/product_ads/campaigns"):
             res = [{"id": 11, "name": "Bonés e relógios", "status": "active", "budget": 10, "acos_target": 20,
                     "strategy": "profitability"},
                    {"id": 12, "name": "Teste", "status": "active", "budget": 1, "acos_target": 15}]
-        elif caminho.endswith("/555/product_ads/items"):
+        elif caminho.endswith("/555/product_ads/ads/search") or caminho.endswith("/555/product_ads/items"):
             if params.get("aggregation_type") == "DAILY":  # como no ML: linhas diárias sem o item_id
                 res = [{"date": x["date"], **x["metrics"]} for x in _diario() if x["item_id"] == params["filters[item_id]"]]
             else:
@@ -257,21 +257,21 @@ def test_calculadora_acos_equilibrio():
 
 
 def test_outro_formato_de_endereco_e_erro_sem_token(amb, monkeypatch):
-    """Se o ML só responde no formato com o site no caminho, o painel acha sozinho e guarda; e nenhuma
-    mensagem de erro mostra o token de acesso."""
+    """Se o ML só responde num formato antigo, o painel acha sozinho e guarda; e nenhuma mensagem de erro
+    mostra o token de acesso."""
     import core
     import ml_api
     _conectar_falso(monkeypatch)
     conn = core.conectar(path=DB)
     core.apagar_config(conn, ml_api.ROTA_ADS)
-    monkeypatch.setattr(_AdsFalso, "formato", "/advertising/MLB/advertisers/")
+    monkeypatch.setattr(_AdsFalso, "formato", "/advertising/advertisers/")
     r = ml_api.sincronizar_ads(conn, {}, date(2026, 11, 1), date(2026, 11, 30), hoje=date(2026, 12, 10))
     assert r["gasto"] == pytest.approx(68.0)
-    assert '"campanhas": 1' in core.ler_config(conn, ml_api.ROTA_ADS)
+    assert '"campanhas": 1' in core.ler_config(conn, ml_api.ROTA_ADS)  # 2º formato da lista
     monkeypatch.setattr(_AdsFalso, "formato", "/nenhum/")
     with pytest.raises(ml_api.ErroML) as e:
         ml_api.sincronizar_ads(conn, {}, date(2026, 11, 1), date(2026, 11, 30), hoje=date(2026, 12, 10))
-    assert "APP_USR" not in str(e.value) and "access_token=***" in str(e.value)
+    assert "APP_USR" not in str(e.value) and "/advertising/MLB/advertisers/555/product_ads/campaigns/search" in str(e.value)
     core.apagar_config(conn, ml_api.ROTA_ADS)
     assert "APP_USR" not in str(ml_api.ErroML("x?access_token=APP_USR-1-2-abc&y=1 Bearer APP_USR-9"))
 
