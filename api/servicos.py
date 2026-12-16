@@ -119,11 +119,18 @@ _SQL_ASSINATURA = (
     "(SELECT SUM(aliquota) FROM impostos WHERE conta_id=?) AS i_soma, "
     "(SELECT COUNT(*) FROM publicidade WHERE conta_id=?) AS p_n, (SELECT MAX(id) FROM publicidade WHERE conta_id=?) AS p_id, "
     "(SELECT SUM(valor) FROM publicidade WHERE conta_id=?) AS p_soma, "
-    "(SELECT valor FROM config WHERE conta_id=? AND chave='ml_ultima_sincronizacao') AS sinc")
+    "(SELECT valor FROM config WHERE conta_id=? AND chave='ml_ultima_sincronizacao') AS sinc, "
+    "(SELECT COUNT(*) FROM ads_diario WHERE conta_id=?) AS a_n, (SELECT SUM(custo) FROM ads_diario WHERE conta_id=?) AS a_soma, "
+    "(SELECT SUM(unidades) FROM ads_diario WHERE conta_id=?) AS a_un, "
+    "(SELECT COUNT(*) FROM ads_campanhas WHERE conta_id=?) AS ac_n, "
+    "(SELECT SUM(COALESCE(orcamento, 0) + COALESCE(acos_alvo, 0)) FROM ads_campanhas WHERE conta_id=?) AS ac_soma, "
+    "(SELECT MAX(atualizado_em) FROM ads_campanhas WHERE conta_id=?) AS ac_at, "
+    "(SELECT MAX(atualizado_em) FROM ads_anuncios WHERE conta_id=?) AS aa_at, "
+    "(SELECT valor FROM config WHERE conta_id=? AND chave='ads_cobertura') AS a_cob")
 
 
 def _assinatura(conn):
-    d = conn.df(_SQL_ASSINATURA, (conn.conta,) * 15)
+    d = conn.df(_SQL_ASSINATURA, (conn.conta,) * _SQL_ASSINATURA.count("?"))
     return tuple(None if pd.isna(x) else (round(float(x), 4) if isinstance(x, float) else str(x))
                  for x in d.iloc[0].tolist())
 
@@ -135,7 +142,7 @@ def limpar_cache():
 
 
 def _entrada(conn):
-    """Dados da conta guardados e ainda válidos: {"dados": (v, pub, nomes), "respostas": {...}}.
+    """Dados da conta guardados e ainda válidos: {"dados": (v, pub, nomes, ads), "respostas": {...}}.
     A conferência é feita uma vez por requisição (fica anotada na própria conexão)."""
     e = getattr(conn, "_entrada_cache", None)
     if e is not None:
@@ -150,7 +157,8 @@ def _entrada(conn):
             v = core.carregar(conn)
             pub = core.listar_publicidade(conn)
             nomes = core.nomes_produtos(v) if not v.empty else {}
-            e = {"assinatura": assin, "momento": time.monotonic(), "dados": (v, pub, nomes), "respostas": {}}
+            ads = core.ler_ads(conn)
+            e = {"assinatura": assin, "momento": time.monotonic(), "dados": (v, pub, nomes, ads), "respostas": {}}
             with _trava_geral:
                 _cache[chave] = e
     conn._entrada_cache = e
@@ -179,20 +187,21 @@ def guardar_resposta(fn):
 
 
 class Dados:
-    """Vendas e publicidade da conta (vêm do cache quando nada mudou no banco). Não alterar
-    self.v / self.pub no lugar: são compartilhados entre requisições."""
+    """Vendas, publicidade lançada e Product Ads da conta (vêm do cache quando nada mudou no banco). Não
+    alterar self.v / self.pub / self.ads no lugar: são compartilhados entre requisições."""
 
     def __init__(self, conn, conta=1):
         self.conn, self.conta = conn, conta
-        self.v, self.pub, self.nomes = _carregar_com_cache(conn)
+        self.v, self.pub, self.nomes, self.ads = _carregar_com_cache(conn)
 
     def recorte(self, a, b, freq="Mensal", skus=None):
-        """Vendas, publicidade rateada e totais de [a, b]. A publicidade da conta inteira é dividida
-        pela receita de TODOS os produtos, mesmo com filtro de produtos."""
+        """Vendas, publicidade e totais de [a, b]. Onde há gasto real do Product Ads, cada produto recebe o
+        gasto dos seus anúncios; no resto, a publicidade lançada para a conta inteira é dividida pela receita
+        de TODOS os produtos, mesmo com filtro de produtos."""
         a, b = pd.Timestamp(a), pd.Timestamp(b)
         v = self.v
         vp = v[(v["dia"] >= a) & (v["dia"] <= b)] if not v.empty else v
-        p = core.publicidade_rateada(self.pub, vp, a, b, freq)
+        p = core.publicidade_rateada(self.pub, vp, a, b, freq, ads=self.ads, v_ads=v)
         if skus:
             vp = vp[vp["sku"].isin(skus)]
             p = p[p["sku"].isin(skus)]
@@ -359,10 +368,16 @@ def calculadora_base(conn, sku=None, conta=1):
     imps = core.listar_impostos(conn)
     aliquota = float(imps["aliquota"].iloc[0]) if not imps.empty else 0.0
     rec_total = float(d.v.loc[~d.v["cancelada"], "receita"].sum()) if not d.v.empty else 0.0
-    tacos = float(d.pub["valor"].sum()) / rec_total * 100 if rec_total and not d.pub.empty else 0.0
+    tacos = 0.0
+    if rec_total:
+        a, b = d.v["dia"].min(), d.v["dia"].max()
+        p = core.publicidade_rateada(d.pub, d.v, a, b, "Total", ads=d.ads)
+        tacos = float(p["publicidade"].sum()) / rec_total * 100 if not p.empty else 0.0
     h = core.historico_sku(d.v, sku) if sku and not d.v.empty else None
+    hist = core.historico_custos(conn, sku) if sku else None
+    custo_atual = float(hist["custo"].iloc[0]) if hist is not None and not hist.empty else None
     return limpo({"sku": sku, "nome": d.nomes.get(sku) if sku else None, "aliquota": aliquota, "tacos": tacos,
-                  "historico": h})
+                  "historico": h, "custo_atual": custo_atual})
 
 
 def simular(custo, margem, preco=None, **args):
@@ -454,6 +469,216 @@ def publicidade(conn, conta=1):
         "por_mes": [{"mes": m, "total": x, "receita": rec.get(m),
                      "tacos": (x / rec[m] * 100) if m in rec.index and rec[m] else None} for m, x in por_mes.items()],
         "skus": [{"sku": s, "nome": d.nomes.get(s)} for s in sorted(d.v["sku"].unique())] if not d.v.empty else []})
+
+
+# ------------------------------------------------------------------ Product Ads (aba Publicidade)
+LIMITE_ORCAMENTO = 0.95   # gastou 95% ou mais do orçamento diário = campanha no limite
+DIAS_PAROU = 7            # anúncio que não vende há 7 dias...
+MIN_VENDAS_ANTES = 3      # ...depois de ter vendido pelo menos 3 vezes nos 30 dias anteriores
+
+
+def _acos(custo, receita):
+    return custo / receita * 100 if receita else None
+
+
+def _situacao(gasto, unidades, acos, equilibrio, acos_alvo=None):
+    """saudavel | acos_alto | sem_vendas (gasta e não vende) | parado (não gastou no período)."""
+    if not gasto:
+        return "parado"
+    if not unidades:
+        return "sem_vendas"
+    limite = equilibrio if equilibrio is not None else acos_alvo
+    if acos is not None and limite is not None and acos > limite:
+        return "acos_alto"
+    return "saudavel"
+
+
+@guardar_resposta
+def painel_ads(conn, inicio, fim, conta=1):
+    """Tudo da aba Publicidade para o período: cartões, alertas, publicidade x orgânico, tabelas por campanha,
+    anúncio e variação. Sem dado real do Product Ads, devolve só o que dá para calcular com os lançamentos
+    manuais (gasto e TACOS) e 'tem_dados': False."""
+    d = Dados(conn, conta)
+    ini, fim = pd.Timestamp(inicio), pd.Timestamp(fim)
+    ads = d.ads
+    v = d.v
+    vp = v[(v["dia"] >= ini) & (v["dia"] <= fim)] if not v.empty else v
+    ef = vp[~vp["cancelada"]] if not vp.empty else vp
+    receita_total = float(ef["receita"].sum()) if not ef.empty else 0.0
+    unidades_total = int(ef["unidades"].sum()) if not ef.empty else 0
+    base = {"periodo": {"inicio": ini, "fim": fim},
+            "cobertura": ads["cobertura"], "skus": [{"sku": s_, "nome": d.nomes.get(s_)} for s_ in sorted(d.nomes)]}
+
+    dia = ads["diario"]
+    dp = dia[(dia["dia"] >= ini) & (dia["dia"] <= fim)] if not dia.empty else dia
+    cob = ads["cobertura"]
+    tem_dados = bool(cob) and (not ads["anuncios"].empty or not dp.empty)
+    if not tem_dados:
+        p = core.publicidade_rateada(d.pub, vp, ini, fim, "Total")
+        gasto = float(p["publicidade"].sum()) if not p.empty else 0.0
+        return limpo({**base, "tem_dados": False,
+                      "cartoes": {"gasto": gasto, "acos": None, "roas": None,
+                                  "tacos": gasto / receita_total * 100 if receita_total else None,
+                                  "receita_total": receita_total, "receita_ads": None, "fonte": "manual"},
+                      "alertas": [], "origem": None, "campanhas": [], "anuncios": [], "variacoes": []})
+
+    # ---- totais do período
+    gasto = float(dp["custo"].sum())
+    rec_ads = float(dp["receita"].sum())
+    un_ads = int(dp["unidades"].sum())
+    # dias do período sem cobertura do Product Ads entram com o lançamento manual (como no lucro)
+    p_tot = core.publicidade_rateada(d.pub, vp, ini, fim, "Total", ads=ads, v_ads=v)
+    gasto_lucro = float(p_tot["publicidade"].sum()) if not p_tot.empty else gasto
+    cartoes = {"gasto": gasto, "acos": _acos(gasto, rec_ads), "roas": rec_ads / gasto if gasto else None,
+               "tacos": gasto_lucro / receita_total * 100 if receita_total else None,
+               "receita_total": receita_total, "receita_ads": rec_ads, "unidades_ads": un_ads,
+               "cliques": int(dp["cliques"].sum()), "impressoes": int(dp["impressoes"].sum()),
+               "gasto_manual": round(max(gasto_lucro - gasto, 0.0), 2), "fonte": "ml"}
+    origem = {"unidades_ads": min(un_ads, unidades_total) if unidades_total else un_ads,
+              "unidades_organicas": max(unidades_total - un_ads, 0), "unidades_total": unidades_total,
+              "receita_ads": rec_ads, "receita_organica": max(receita_total - rec_ads, 0.0)}
+
+    # ---- equilíbrio (margem antes da publicidade) por SKU e por anúncio
+    eq = core.acos_equilibrio(v, fim)
+    eq_sku = dict(zip(eq["sku"], eq["equilibrio"]))
+    skus_do_anuncio = {}
+    if not v.empty:
+        for item, g in v[v["anuncio"].notna()].groupby(v["anuncio"].astype(str)):
+            skus_do_anuncio[item] = sorted(g["sku"].unique())
+    eq_idx = eq.set_index("sku") if not eq.empty else None
+
+    def eq_anuncio(item):
+        if eq_idx is None:
+            return None
+        ss = [s_ for s_ in skus_do_anuncio.get(item, []) if s_ in eq_idx.index]
+        if not ss:
+            return None
+        r = eq_idx.loc[ss]
+        return float(r["sobra"].sum() / r["receita"].sum() * 100) if r["receita"].sum() else None
+
+    # ---- por anúncio
+    an = ads["anuncios"].set_index("item_id") if not ads["anuncios"].empty else pd.DataFrame()
+    camp = ads["campanhas"].set_index("campanha_id") if not ads["campanhas"].empty else pd.DataFrame()
+    g_an = dp.groupby("item_id").agg(gasto=("custo", "sum"), cliques=("cliques", "sum"), impressoes=("impressoes", "sum"),
+                                     unidades=("unidades", "sum"), receita=("receita", "sum")) if not dp.empty else pd.DataFrame()
+    itens = sorted(set(g_an.index) | set(an.index))
+    fotos = {}
+    try:
+        import ml_api
+        fotos = ml_api.fotos_salvas(conn)
+    except Exception:
+        pass
+    # anúncio que parou de vender (vendas de verdade, orgânicas + publicidade, da tabela de vendas)
+    parou = set()
+    if not v.empty:
+        evs = v[~v["cancelada"] & v["anuncio"].notna()]
+        recente = evs[(evs["dia"] > fim - pd.Timedelta(days=DIAS_PAROU)) & (evs["dia"] <= fim)]
+        antes = evs[(evs["dia"] <= fim - pd.Timedelta(days=DIAS_PAROU)) & (evs["dia"] > fim - pd.Timedelta(days=DIAS_PAROU + 30))]
+        n_antes = antes.groupby(antes["anuncio"].astype(str)).size()
+        vendeu = set(recente["anuncio"].astype(str))
+        parou = {i for i, n in n_antes.items() if n >= MIN_VENDAS_ANTES and i not in vendeu}
+
+    anuncios = []
+    for item in itens:
+        m = g_an.loc[item] if item in g_an.index else None
+        meta = an.loc[item] if item in an.index else None
+        cid = meta["campanha_id"] if meta is not None else None
+        c_meta = camp.loc[cid] if cid is not None and cid in camp.index else None
+        gasto_i = float(m["gasto"]) if m is not None else 0.0
+        rec_i = float(m["receita"]) if m is not None else 0.0
+        un_i = int(m["unidades"]) if m is not None else 0
+        acos_i = _acos(gasto_i, rec_i)
+        eq_i = eq_anuncio(item)
+        alvo = float(c_meta["acos_alvo"]) if c_meta is not None and pd.notna(c_meta["acos_alvo"]) else None
+        ss = skus_do_anuncio.get(item, [])
+        anuncios.append({
+            "item_id": item, "titulo": (meta["titulo"] if meta is not None else None) or (d.nomes.get(ss[0]) if ss else None),
+            "foto": (meta["foto"] if meta is not None and meta["foto"] else None) or fotos.get(item) or None,
+            "status": meta["status"] if meta is not None else None, "campanha_id": cid,
+            "campanha": c_meta["nome"] if c_meta is not None else None, "skus": ss,
+            "gasto": gasto_i, "cliques": int(m["cliques"]) if m is not None else 0,
+            "impressoes": int(m["impressoes"]) if m is not None else 0, "unidades": un_i, "receita": rec_i,
+            "acos": acos_i, "acos_equilibrio": eq_i, "acos_alvo": alvo,
+            "situacao": _situacao(gasto_i, un_i, acos_i, eq_i, alvo), "parou_de_vender": item in parou})
+    anuncios.sort(key=lambda x: -x["gasto"])
+
+    # ---- por campanha
+    if not dp.empty:
+        cid_item = an["campanha_id"].to_dict() if not an.empty else {}
+        dpc = dp.assign(cid=dp["item_id"].map(cid_item).fillna(dp["campanha_id"]))
+    else:
+        dpc = dp.assign(cid=pd.Series(dtype=str))
+    g_c = dpc.groupby("cid").agg(gasto=("custo", "sum"), cliques=("cliques", "sum"), unidades=("unidades", "sum"),
+                                 receita=("receita", "sum")) if not dpc.empty else pd.DataFrame()
+    ultimo_dia = dpc["dia"].max() if not dpc.empty else None
+    por_dia = dpc.groupby(["cid", "dia"])["custo"].sum() if not dpc.empty else pd.Series(dtype=float)
+    campanhas = []
+    for cid in sorted(set(g_c.index) | set(camp.index)):
+        meta = camp.loc[cid] if cid in camp.index else None
+        m = g_c.loc[cid] if cid in g_c.index else None
+        orc = float(meta["orcamento"]) if meta is not None and pd.notna(meta["orcamento"]) else None
+        dias_limite, ultimo_gasto = 0, None
+        if orc and cid in por_dia.index.get_level_values(0):
+            serie = por_dia.loc[cid]
+            dias_limite = int((serie >= orc * LIMITE_ORCAMENTO).sum())
+            ultimo_gasto = float(serie.get(ultimo_dia, 0.0))
+        gasto_c = float(m["gasto"]) if m is not None else 0.0
+        rec_c = float(m["receita"]) if m is not None else 0.0
+        campanhas.append({
+            "campanha_id": cid, "nome": (meta["nome"] if meta is not None else None) or f"Campanha {cid}",
+            "status": meta["status"] if meta is not None else None, "orcamento": orc,
+            "acos_alvo": float(meta["acos_alvo"]) if meta is not None and pd.notna(meta["acos_alvo"]) else None,
+            "estrategia": meta["estrategia"] if meta is not None else None,
+            "gasto": gasto_c, "cliques": int(m["cliques"]) if m is not None else 0,
+            "unidades": int(m["unidades"]) if m is not None else 0, "receita": rec_c, "acos": _acos(gasto_c, rec_c),
+            "anuncios": sum(1 for a in anuncios if a["campanha_id"] == cid),
+            "dias_no_limite": dias_limite, "gasto_ultimo_dia": ultimo_gasto,
+            "estourando": bool(orc and ultimo_gasto is not None and ultimo_gasto >= orc * LIMITE_ORCAMENTO
+                               and (meta is None or meta["status"] == "active"))})
+    campanhas.sort(key=lambda x: -x["gasto"])
+
+    # ---- por variação (SKU): gasto do anúncio dividido pela receita de cada variação
+    a_sku = core.ads_por_sku(dia, v, ini, fim)
+    variacoes = []
+    if not a_sku.empty:
+        g_v = a_sku.groupby(["item_id", "sku"], as_index=False).agg(gasto=("custo", "sum"), estimado=("estimado", "max"))
+        rec_sku = ef.groupby("sku").agg(receita=("receita", "sum"), unidades=("unidades", "sum")) if not ef.empty else pd.DataFrame()
+        var_nome = (v[v["variacao"].fillna("") != ""].sort_values("data_dt").groupby("sku")["variacao"].last().to_dict()
+                    if not v.empty and "variacao" in v.columns else {})
+        for r in g_v.sort_values("gasto", ascending=False).itertuples():
+            rs = rec_sku.loc[r.sku] if r.sku in rec_sku.index else None
+            receita_s = float(rs["receita"]) if rs is not None else 0.0
+            variacoes.append({"item_id": r.item_id, "sku": r.sku, "nome": d.nomes.get(r.sku),
+                              "variacao": var_nome.get(r.sku), "gasto": float(r.gasto), "estimado": bool(r.estimado),
+                              "receita": receita_s, "unidades": int(rs["unidades"]) if rs is not None else 0,
+                              "tacos": float(r.gasto) / receita_s * 100 if receita_s else None,
+                              "acos_equilibrio": eq_sku.get(r.sku)})
+
+    # ---- alertas
+    alertas = []
+    for c in campanhas:
+        if c["estourando"]:
+            alertas.append({"tipo": "orcamento", "nivel": "medio", "campanha_id": c["campanha_id"], "nome": c["nome"],
+                            "orcamento": c["orcamento"], "gasto_ultimo_dia": c["gasto_ultimo_dia"],
+                            "dias_no_limite": c["dias_no_limite"]})
+    altos = [a for a in anuncios if a["situacao"] == "acos_alto"]
+    if altos:
+        alertas.append({"tipo": "acos_alto", "nivel": "alto", "quantidade": len(altos),
+                        "itens": [{"item_id": a["item_id"], "titulo": a["titulo"], "acos": a["acos"],
+                                   "acos_equilibrio": a["acos_equilibrio"]} for a in altos[:10]]})
+    sem = [a for a in anuncios if a["situacao"] == "sem_vendas"]
+    if sem:
+        alertas.append({"tipo": "sem_vendas", "nivel": "alto", "quantidade": len(sem),
+                        "gasto": sum(a["gasto"] for a in sem),
+                        "itens": [{"item_id": a["item_id"], "titulo": a["titulo"], "gasto": a["gasto"]} for a in sem[:10]]})
+    parados = [a for a in anuncios if a["parou_de_vender"] and a["status"] != "paused"]
+    if parados:
+        alertas.append({"tipo": "parou_de_vender", "nivel": "info", "quantidade": len(parados), "dias": DIAS_PAROU,
+                        "itens": [{"item_id": a["item_id"], "titulo": a["titulo"], "gasto": a["gasto"]} for a in parados[:10]]})
+
+    return limpo({**base, "tem_dados": True, "cartoes": cartoes, "alertas": alertas, "origem": origem,
+                  "campanhas": campanhas, "anuncios": anuncios, "variacoes": variacoes,
+                  "variacoes_estimadas": any(x["estimado"] for x in variacoes)})
 
 
 # ------------------------------------------------------------------ vendas (lista)

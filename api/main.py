@@ -406,6 +406,85 @@ def rota_apagar_publicidade(pub_id: int, u=Depends(usuario), conn=Depends(banco)
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ Product Ads (aba Publicidade)
+def _ads_ativo(conn):
+    """A integração com o ML está pronta para o Product Ads? (cfg, conectado)"""
+    import ml_api
+    cfg = _cfg_ml()
+    return cfg, bool(cfg) and bool(ml_api.tokens(conn))
+
+
+def _exigir_ads(conn):
+    cfg, ativo = _ads_ativo(conn)
+    if not ativo:
+        raise HTTPException(409, "A integração com o Mercado Livre ainda não está ativa. Conecte em Integrações "
+                                 "para mexer nas campanhas por aqui.")
+    return cfg
+
+
+@app.get("/api/publicidade/ads")
+def rota_publicidade_ads(inicio: Optional[str] = None, fim: Optional[str] = None, atalho: Optional[str] = None,
+                         u=Depends(usuario), conn=Depends(banco)):
+    import ml_api
+    a, b = _intervalo(conn, inicio, fim, atalho)
+    r = sv.painel_ads(conn, a, b, conta=u["conta"])
+    cfg, ativo = _ads_ativo(conn)
+    r["integracao"] = {"configurado": bool(cfg), "conectado": ativo,
+                       "ultima_busca": core.ler_config(conn, ml_api.ADS_ULTIMA)}
+    return r
+
+
+@app.post("/api/publicidade/ads/buscar")
+def rota_ads_buscar(u=Depends(usuario), conn=Depends(banco)):
+    """Busca no ML os últimos 90 dias do Product Ads (campanhas, anúncios e gasto por dia)."""
+    import ml_api
+    cfg = _exigir_ads(conn)
+    try:
+        return sv.limpo(ml_api.sincronizar_ads(conn, cfg, sv.hoje() - timedelta(days=ml_api.MAX_DIAS_ADS - 1), sv.hoje()))
+    except ml_api.ErroML as e:
+        raise HTTPException(502, str(e))
+
+
+class MudarCampanha(BaseModel):
+    orcamento: Optional[float] = Field(None, gt=0, lt=1_000_000)  # orçamento médio diário (R$)
+    acos_alvo: Optional[float] = Field(None, gt=3, lt=500)        # regra do ML: acima de 3 e abaixo de 500
+    status: Optional[str] = Field(None, pattern="^(active|paused)$")
+
+
+@app.post("/api/publicidade/ads/campanhas/{campanha_id}")
+def rota_ads_campanha(campanha_id: str, d: MudarCampanha, u=Depends(usuario), conn=Depends(banco)):
+    import ml_api
+    if not campanha_id.isdigit():
+        raise HTTPException(404, "Campanha não encontrada.")
+    if d.orcamento is None and d.acos_alvo is None and d.status is None:
+        raise HTTPException(422, "Nada para alterar.")
+    cfg = _exigir_ads(conn)
+    if conn.df("SELECT 1 FROM ads_campanhas WHERE conta_id=? AND campanha_id=?", (conn.conta, campanha_id)).empty:
+        raise HTTPException(404, "Campanha não encontrada. Atualize os dados do Product Ads.")
+    try:
+        return {"ok": True, "alterado": ml_api.alterar_campanha(conn, cfg, campanha_id, d.orcamento, d.acos_alvo, d.status)}
+    except ml_api.ErroML as e:
+        raise HTTPException(502, str(e))
+
+
+class MudarAnuncio(BaseModel):
+    status: str = Field(pattern="^(active|paused)$")
+
+
+@app.post("/api/publicidade/ads/anuncios/{item_id}")
+def rota_ads_anuncio(item_id: str, d: MudarAnuncio, u=Depends(usuario), conn=Depends(banco)):
+    import ml_api
+    if not (item_id.startswith("MLB") and item_id[3:].isdigit()):
+        raise HTTPException(404, "Anúncio não encontrado.")
+    cfg = _exigir_ads(conn)
+    if conn.df("SELECT 1 FROM ads_anuncios WHERE conta_id=? AND item_id=?", (conn.conta, item_id)).empty:
+        raise HTTPException(404, "Anúncio não encontrado no Product Ads. Atualize os dados.")
+    try:
+        return {"ok": True, "alterado": ml_api.alterar_anuncio(conn, cfg, item_id, d.status)}
+    except ml_api.ErroML as e:
+        raise HTTPException(502, str(e))
+
+
 # ------------------------------------------------------------------ vendas
 @app.get("/api/vendas")
 def rota_vendas(inicio: Optional[str] = None, fim: Optional[str] = None, atalho: Optional[str] = None,

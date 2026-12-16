@@ -29,6 +29,47 @@ PRODUTOS = [
 ]
 
 
+# anúncios inventados: os três bonés de aba curta são variações (cores) de um anúncio só
+ANUNCIO = {sku: f"MLB{4000000001 + i}" for i, (sku, *_) in enumerate(PRODUTOS)}
+for _s in ("BONE-BRANCO", "BONE-BORDO"):
+    ANUNCIO[_s] = ANUNCIO["BONE-PRETO"]
+VARIACAO = {"BONE-PRETO": "Cor: Preto", "BONE-BRANCO": "Cor: Branco", "BONE-BORDO": "Cor: Bordô"}
+
+# Product Ads inventado: campanha, anúncios (gasto por dia em R$, ACOS aproximado) — nada da loja real
+CAMPANHAS_DEMO = [("901", "Bonés e acessórios", "active", 25.0, 12.0), ("902", "Relógios", "active", 8.0, 15.0),
+                  ("903", "Teste casa", "paused", 5.0, 10.0)]
+ADS_DEMO = [("BONE-PRETO", "901", 9.0, 0.08), ("BONE-UV-PRETO", "901", 4.0, 0.12), ("RELOGIO-DIG", "902", 6.5, 0.30),
+            ("RELOGIO-PRATA", "902", 2.0, None), ("GARRAFA-1L", "901", 3.0, 0.10), ("DIFUSOR-270", "903", 1.2, 0.09)]
+
+
+def criar_ads(conn, hoje, rnd, dias=60):
+    """Campanhas, anúncios e gasto diário inventados dos últimos 'dias' (como se viessem do Product Ads)."""
+    nomes = {sku: nome for sku, nome, *_ in PRODUTOS}
+    precos = {sku: preco for sku, _, preco, *_ in PRODUTOS}
+    campanhas = [{"campanha_id": c, "nome": n, "status": st, "orcamento": o, "acos_alvo": a, "estrategia": "profitability"}
+                 for c, n, st, o, a in CAMPANHAS_DEMO]
+    anuncios = [{"item_id": ANUNCIO[sku], "campanha_id": c, "titulo": nomes[sku].split(" · ")[0] if sku == "BONE-PRETO" else nomes[sku],
+                 "status": "paused" if c == "903" else "active", "preco": precos[sku]} for sku, c, *_ in ADS_DEMO]
+    diario = []
+    ini = hoje - timedelta(days=dias - 1)
+    for sku, c, gasto, acos in ADS_DEMO:
+        d = ini
+        while d <= hoje:
+            if c == "903" and d > hoje - timedelta(days=20):  # campanha pausada há 20 dias
+                d += timedelta(days=1)
+                continue
+            custo = round(gasto * rnd.uniform(0.6, 1.3), 2)
+            if sku == "BONE-PRETO" and d >= hoje - timedelta(days=2):
+                custo = 25.0 if d == hoje else custo  # estourando o orçamento hoje
+            un = 0 if acos is None else max(0, round(custo / acos / precos[sku] * rnd.uniform(0.6, 1.4)))
+            diario.append({"item_id": ANUNCIO[sku], "dia": d.isoformat(), "campanha_id": c, "custo": custo,
+                           "cliques": int(custo / 0.45 * rnd.uniform(0.8, 1.2)), "impressoes": int(custo * rnd.uniform(90, 140)),
+                           "unidades": un, "receita": round(un * precos[sku], 2)})
+            d += timedelta(days=1)
+    core.gravar_ads(conn, campanhas, anuncios, diario, ini, hoje)
+    core.gravar_config(conn, "ml_ads_ultima_sincronizacao", hoje.strftime("%d/%m/%Y") + " 06:17")
+
+
 MOTIVOS_DEMO = ["O comprador se arrependeu da compra", "O comprador se arrependeu da compra",
                 "Produto chegou com defeito", "Atraso na entrega", "Você cancelou a venda (sem estoque)"]
 
@@ -56,8 +97,8 @@ def criar(path, hoje=None, semente=42):
                 hora = f"{rnd.randint(7, 23):02d}:{rnd.randint(0, 59):02d}:00"
                 linhas.append({
                     "venda": str(n), "pacote": None, "data": f"{d.isoformat()}T{hora}",
-                    "estado": "Cancelada" if cancelada else "Entregue", "sku": sku, "anuncio": f"MLB{abs(hash(sku)) % 10**9}",
-                    "titulo": nome, "variacao": "", "unidades": un,
+                    "estado": "Cancelada" if cancelada else "Entregue", "sku": sku, "anuncio": ANUNCIO[sku],
+                    "titulo": nome, "variacao": VARIACAO.get(sku, ""), "unidades": un,
                     "receita": receita, "tarifa_venda": 0.0 if cancelada else tarifa, "frete_recebido": 0.0,
                     "tarifa_envio": frete, "ajustes": 0.0,
                     "total": frete if cancelada else round(receita + tarifa + frete, 2), "cancelada": int(cancelada),
@@ -75,6 +116,8 @@ def criar(path, hoje=None, semente=42):
         m = (m + timedelta(days=32)).replace(day=1)
     core.salvar_imposto(conn, 6.0, inicio.isoformat())
     core.gravar_config(conn, "ml_ultima_sincronizacao", hoje.strftime("%d/%m/%Y") + " 06:17 (automática)")
+    if os.environ.get("DEMO_SEM_ADS") != "1":
+        criar_ads(conn, hoje, rnd)
     return conn, len(linhas)
 
 

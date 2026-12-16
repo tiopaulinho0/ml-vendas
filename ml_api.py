@@ -472,3 +472,139 @@ def sincronizar(conn, cfg, inicio, fim, progresso=None, rotulo=""):
                                                      f"{canceladas} cancelada(s)")
     return {"pedidos": len(pedidos), "novas": novas, "canceladas": canceladas,
             "sem_frete": sum(1 for v in fretes.values() if not v)}
+
+
+# --------------------------------------------------------------------------- Product Ads (publicidade)
+# Documentação: developers.mercadolivre.com.br, "Product Ads" (leitura) e "New Product Ads" (gerenciamento).
+# Métricas existem por campanha e por anúncio (item), por dia; não há métrica por variação. A API guarda
+# só os últimos 90 dias. Para ler e mudar campanhas, o Product Ads precisa estar ativo na conta.
+SITE = "MLB"
+ANUNCIANTE = "ml_ads_anunciante"
+ADS_ULTIMA = "ml_ads_ultima_sincronizacao"
+MAX_DIAS_ADS = 90
+METRICAS_ADS = ("clicks,prints,cost,acos,units_quantity,direct_units_quantity,indirect_units_quantity,"
+                "total_amount,direct_amount,indirect_amount,organic_units_quantity")
+V2 = {"api-version": "2"}
+
+
+def _mkt(caminho):
+    return f"/marketplace/advertising/{SITE}{caminho}"
+
+
+def anunciante(conn, cli):
+    """advertiser_id da conta no Product Ads (consulta uma vez e guarda no banco)."""
+    salvo = core.ler_config(conn, ANUNCIANTE)
+    if salvo:
+        return json.loads(salvo)["id"]
+    try:
+        r = cli.get("/advertising/advertisers", {"product_id": "PADS"}, headers={"Api-Version": "1"})
+    except ErroML as e:
+        if "404" in str(e) or "403" in str(e):
+            raise ErroML("O Product Ads não está ativo nesta conta do Mercado Livre (ou o app não tem permissão de "
+                         "publicidade). Ative em Mercado Livre → Publicidade.") from None
+        raise
+    lista = r.get("advertisers") or []
+    if not lista:
+        raise ErroML("Nenhum anunciante de Product Ads encontrado nesta conta do Mercado Livre.")
+    a = next((x for x in lista if x.get("site_id") == SITE), lista[0])
+    core.gravar_config(conn, ANUNCIANTE, json.dumps({"id": a["advertiser_id"]}))
+    return a["advertiser_id"]
+
+
+def _paginas(cli, caminho, params, headers=V2, limite=50, max_paginas=400):
+    """Todos os 'results' de uma lista paginada do Product Ads."""
+    out, offset = [], 0
+    for _ in range(max_paginas):
+        r = cli.get(caminho, {**params, "limit": limite, "offset": offset}, headers=headers)
+        res = r.get("results") or []
+        out += res
+        total = (r.get("paging") or {}).get("total")
+        offset += limite
+        if not res or len(res) < limite or (total is not None and offset >= total):
+            break
+    return out
+
+
+def _f(x):
+    try:
+        return float(x or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _linha_diaria(x, item_id=None, campanha_id=None):
+    m = x.get("metrics") or x
+    dia = str(x.get("date") or m.get("date") or "")[:10]
+    return {"item_id": str(x.get("item_id") or item_id or ""), "dia": dia,
+            "campanha_id": x.get("campaign_id") or campanha_id,
+            "custo": _f(m.get("cost")), "cliques": int(_f(m.get("clicks"))), "impressoes": int(_f(m.get("prints"))),
+            "unidades": int(_f(m.get("units_quantity")) or (_f(m.get("direct_units_quantity")) + _f(m.get("indirect_units_quantity")))),
+            "receita": _f(m.get("total_amount")) or (_f(m.get("direct_amount")) + _f(m.get("indirect_amount"))),
+            "unidades_organicas": int(_f(m.get("organic_units_quantity")))}
+
+
+def sincronizar_ads(conn, cfg, inicio, fim, progresso=None, cli=None, hoje=None):
+    """Busca campanhas, anúncios e o gasto diário de cada anúncio em [inicio, fim] (no máximo os últimos
+    90 dias) e grava no banco (core.gravar_ads). Devolve um resumo."""
+    cli = cli or Cliente(conn, cfg)
+    hoje = hoje or datetime.now(BRT).date()
+    inicio = max(pd.Timestamp(inicio).date(), hoje - timedelta(days=MAX_DIAS_ADS - 1))
+    fim = min(pd.Timestamp(fim).date(), hoje)
+    if fim < inicio:
+        raise ErroML("O Product Ads só guarda os últimos 90 dias.")
+    adv = anunciante(conn, cli)
+    datas = {"date_from": f"{inicio:%Y-%m-%d}", "date_to": f"{fim:%Y-%m-%d}"}
+    camps = _paginas(cli, _mkt(f"/advertisers/{adv}/product_ads/campaigns"), {})
+    campanhas = [{"campanha_id": str(c.get("id")), "nome": c.get("name"), "status": c.get("status"),
+                  "orcamento": c.get("budget"), "acos_alvo": c.get("acos_target"), "estrategia": c.get("strategy")}
+                 for c in camps if c.get("id") is not None]
+    if progresso:
+        progresso(f"Product Ads: {len(campanhas)} campanha(s)")
+    ads = _paginas(cli, _mkt(f"/advertisers/{adv}/product_ads/ads"), {"filters[channel]": "marketplace"})
+    anuncios = [{"item_id": str(a.get("item_id") or a.get("id")), "campanha_id": a.get("campaign_id") or None,
+                 "titulo": a.get("title"), "status": a.get("status"), "preco": a.get("price"),
+                 "foto": (a.get("thumbnail") or "").replace("http://", "https://", 1) or None}
+                for a in ads if a.get("item_id") or a.get("id")]
+    camp_do_item = {a["item_id"]: a["campanha_id"] for a in anuncios}
+    if progresso:
+        progresso(f"Product Ads: {len(anuncios)} anúncio(s)")
+    linhas = _paginas(cli, _mkt(f"/advertisers/{adv}/product_ads/ads"),
+                      {**datas, "metrics": METRICAS_ADS, "aggregation_type": "DAILY", "filters[channel]": "marketplace"})
+    diario = [_linha_diaria(x) for x in linhas]
+    if diario and not all(d["item_id"] and d["dia"] for d in diario):
+        # a lista diária não trouxe o anúncio de cada linha: consulta anúncio por anúncio
+        diario = []
+        for i, a in enumerate(anuncios, 1):
+            r = cli.get(_mkt(f"/product_ads/ads/{a['item_id']}"),
+                        {**datas, "metrics": METRICAS_ADS, "aggregation_type": "DAILY"}, headers=V2)
+            for x in (r.get("results") or r.get("metrics") or []):
+                diario.append(_linha_diaria(x, a["item_id"], a["campanha_id"]))
+            if progresso and i % 20 == 0:
+                progresso(f"Product Ads: gasto diário de {i} de {len(anuncios)} anúncios")
+    for d in diario:
+        d["campanha_id"] = d["campanha_id"] or camp_do_item.get(d["item_id"])
+    diario = [d for d in diario if d["item_id"] and d["dia"]]
+    core.gravar_ads(conn, campanhas, anuncios, diario, inicio, fim)
+    quando = datetime.now(BRT).strftime("%d/%m/%Y %H:%M")
+    core.gravar_config(conn, ADS_ULTIMA, quando)
+    return {"campanhas": len(campanhas), "anuncios": len(anuncios), "dias": len({d["dia"] for d in diario}),
+            "gasto": round(sum(d["custo"] for d in diario), 2), "inicio": f"{inicio:%Y-%m-%d}", "fim": f"{fim:%Y-%m-%d}"}
+
+
+def alterar_campanha(conn, cfg, campanha_id, orcamento=None, acos_alvo=None, status=None, cli=None):
+    """Muda orçamento diário, ACOS alvo e/ou situação (active/paused) de uma campanha no Mercado Livre."""
+    corpo = {k: v for k, v in (("budget", orcamento), ("acos_target", acos_alvo), ("status", status)) if v is not None}
+    if not corpo:
+        raise ErroML("Nada para alterar.")
+    cli = cli or Cliente(conn, cfg)
+    cli.put(_mkt(f"/product_ads/campaigns/{campanha_id}"), corpo, headers=V2)
+    core.atualizar_campanha_local(conn, campanha_id, orcamento=orcamento, acos_alvo=acos_alvo, status=status)
+    return corpo
+
+
+def alterar_anuncio(conn, cfg, item_id, status, cli=None):
+    """Pausa (paused) ou ativa (active) a publicidade de um anúncio no Mercado Livre."""
+    cli = cli or Cliente(conn, cfg)
+    cli.put(_mkt(f"/product_ads/ads/{item_id}?channel=marketplace"), {"status": status}, headers=V2)
+    core.atualizar_anuncio_local(conn, item_id, status)
+    return {"status": status}

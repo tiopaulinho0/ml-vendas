@@ -73,6 +73,12 @@ def main():
             print(f"Conta {conta}: motivo consultado em {m['detalhadas']} cancelamento(s); faltam {m['faltam']}.")
         except ml_api.ErroML as e:
             print(f"Conta {conta}: não consegui consultar os motivos: {e}")
+        try:  # Product Ads: gasto real de cada anúncio (o ML ajusta as vendas atribuídas por alguns dias)
+            a = ml_api.sincronizar_ads(conn, cfg, fim - timedelta(days=max(dias, 14)), fim, progresso=print)
+            print(f"Conta {conta}: Product Ads de {a['inicio']} a {a['fim']}: {a['anuncios']} anúncio(s), "
+                  f"R$ {a['gasto']:.2f} de gasto.")
+        except ml_api.ErroML as e:  # Product Ads desativado ou sem permissão não derruba a busca de vendas
+            print(f"Conta {conta}: Product Ads não atualizado: {e}")
     if falhas:
         sys.exit(f"A busca falhou em {falhas} de {len(contas)} conta(s).")
 

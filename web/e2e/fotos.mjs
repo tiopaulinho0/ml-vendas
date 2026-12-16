@@ -88,6 +88,18 @@ await page.getByRole("button", { name: "Salvar custo" }).click();
 await page.getByText("Custo de BONE-PRETO salvo").waitFor();
 
 await page.getByRole("tab", { name: "Publicidade" }).click();
+await page.getByRole("heading", { name: "Gasto real" }).waitFor();
+await esperarDados(page);
+await page.screenshot({ path: `${OUT}/8a-publicidade.png`, fullPage: true });
+await page.getByRole("tab", { name: "Por campanha" }).click();
+await page.screenshot({ path: `${OUT}/8b-publicidade-campanhas.png`, fullPage: false });
+await page.getByRole("tab", { name: "Por variação" }).click();
+await page.getByText("Valores estimados nas variações.").waitFor();
+await page.getByLabel("Produto da calculadora").selectOption("BONE-PRETO");
+await page.getByText("ACOS de equilíbrio", { exact: true }).waitFor();
+await esperarDados(page);
+await page.screenshot({ path: `${OUT}/8c-publicidade-variacoes-calculadora.png`, fullPage: true });
+await page.getByRole("button", { name: /Lançar gasto à mão/ }).click();
 await page.getByRole("heading", { name: "Lançamentos" }).waitFor();
 await page.getByLabel("Valor do mês (R$)").fill("210");
 await page.getByRole("button", { name: "Salvar publicidade" }).click();

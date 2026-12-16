@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Carregando, Erro, Foto, useDados } from "@/components/Estados";
-import { Aviso, BotaoRemover, hojeISO, inicioDoMesISO, lerNumero, nomeMes, paraCampo } from "@/components/Form";
+import { Aviso, BotaoRemover, hojeISO, inicioDoMesISO, lerNumero, paraCampo } from "@/components/Form";
 import { api, avisarMudanca, type CustoSku, type ProdutoCusto } from "@/lib/api";
-import { brl, dataBR, num, pct } from "@/lib/formato";
+import AbaPublicidade from "@/components/AbaPublicidade";
+import { brl, dataBR, num } from "@/lib/formato";
 
 type Aba = "produtos" | "publicidade" | "imposto";
 type Msg = { ok: boolean; texto: string } | null;
@@ -298,123 +299,6 @@ function EditarCusto({ p, fechar, aoMudar }: { p: ProdutoCusto; fechar: () => vo
         ) : null}
       </aside>
     </div>
-  );
-}
-
-// ------------------------------------------------------------------ publicidade
-function AbaPublicidade() {
-  const [p, erro, carregando, recarregar] = useDados(() => api.publicidade(), []);
-  const [msg, setMsg] = useState<Msg>(null);
-  const [mes, setMes] = useState("");
-  const [alvo, setAlvo] = useState("");
-  const [valor, setValor] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-
-  const mesEscolhido = mes || hojeISO().slice(0, 7);
-  const existente = p?.itens.find((x) => x.mes === mesEscolhido && x.sku === alvo);
-  useEffect(() => {
-    setValor(existente ? paraCampo(existente.valor) : "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mesEscolhido, alvo, existente?.valor]);
-
-  if (erro) return <Erro mensagem={erro} tentar={recarregar} />;
-  if (!p) return <Carregando altura={320} />;
-  const v = lerNumero(valor);
-  const nomeAlvo = (sku: string, nome: string | null) => (sku ? `${sku}${nome ? ` · ${nome}` : ""}` : "Conta inteira");
-
-  async function salvar() {
-    setOcupado(true);
-    try {
-      await api.salvarPublicidade({ mes: mesEscolhido, sku: alvo, valor: v });
-      setMsg({ ok: true, texto: `Publicidade de ${nomeMes(mesEscolhido)} salva: ${brl(v)}.` });
-      recarregar();
-    } catch (e) {
-      setMsg({ ok: false, texto: erroTexto(e) });
-    } finally {
-      setOcupado(false);
-    }
-  }
-
-  return (
-    <>
-      <Aviso msg={msg} />
-      <div className="linha">
-        <section className="cartao col-2" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div>
-            <h2>Lançar gasto com publicidade</h2>
-            <div className="texto-ajuda">
-              No Mercado Livre, abra <b>Publicidade → Product Ads</b>, escolha o mês e veja o <b>investimento</b>. Lance o total do mês para a
-              conta inteira: o painel divide entre os produtos pela receita de cada um. Se uma campanha for de um produto só, lance esse
-              valor no produto e deixe na conta inteira só o restante, para não contar duas vezes.
-            </div>
-          </div>
-          <div className="campos">
-            <label className="campo">Mês
-              <select value={mesEscolhido} onChange={(e) => setMes(e.target.value)}>
-                {p.meses.map((m) => <option key={m} value={m}>{nomeMes(m)}</option>)}
-              </select>
-            </label>
-            <label className="campo" style={{ gridColumn: "span 2" }}>Aplicar a
-              <select value={alvo} onChange={(e) => setAlvo(e.target.value)}>
-                <option value="">Conta inteira (dividido pela receita de cada produto)</option>
-                {p.skus.map((s) => <option key={s.sku} value={s.sku}>{nomeAlvo(s.sku, s.nome)}</option>)}
-              </select>
-            </label>
-            <label className="campo">Valor do mês (R$)
-              <input inputMode="decimal" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} />
-            </label>
-          </div>
-          {existente ? <div className="texto-ajuda">Já há {brl(existente.valor)} lançado para esse mês e destino. Salvar vai substituir o valor.</div> : null}
-          <div><button type="button" className="botao" disabled={!(v > 0) || ocupado} onClick={salvar}>{ocupado ? "Salvando…" : "Salvar publicidade"}</button></div>
-        </section>
-
-        <section className="cartao col-1" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <h2>Por mês</h2>
-          {p.por_mes.length ? (
-            <table className="tb">
-              <thead><tr><th>Mês</th><th className="n">Investido</th><th className="n" title="Publicidade ÷ receita do mês">TACoS</th></tr></thead>
-              <tbody>
-                {p.por_mes.map((x) => (
-                  <tr key={x.mes}><td>{nomeMes(x.mes)}</td><td className="n forte">{brl(x.total)}</td><td className="n">{pct(x.tacos)}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          ) : <div className="texto-ajuda">Nada lançado ainda.</div>}
-          <div className="texto-ajuda" style={{ fontSize: 12 }}>TACoS = quanto da receita do mês foi para publicidade.</div>
-        </section>
-      </div>
-
-      <section className="cartao" style={{ display: "flex", flexDirection: "column", gap: 8, opacity: carregando ? 0.6 : 1 }}>
-        <h2>Lançamentos</h2>
-        {p.itens.length ? (
-          <div className="tabela-caixa">
-            <table className="tb" style={{ minWidth: 520 }}>
-              <thead><tr><th>Mês</th><th>Aplicado a</th><th className="n">Valor</th><th><span className="sr">Ações</span></th></tr></thead>
-              <tbody>
-                {p.itens.map((x) => (
-                  <tr key={x.id}>
-                    <td>{nomeMes(x.mes)}</td>
-                    <td>{nomeAlvo(x.sku, x.nome)}</td>
-                    <td className="n forte">{brl(x.valor)}</td>
-                    <td className="n">
-                      <BotaoRemover descricao={`${nomeMes(x.mes)}, ${nomeAlvo(x.sku, x.nome)}`} aoConfirmar={async () => {
-                        try {
-                          await api.apagarPublicidade(x.id);
-                          setMsg({ ok: true, texto: "Lançamento removido." });
-                          recarregar();
-                        } catch (e) {
-                          setMsg({ ok: false, texto: erroTexto(e) });
-                        }
-                      }} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <div className="texto-ajuda">Nenhum gasto com publicidade lançado ainda.</div>}
-      </section>
-    </>
   );
 }
 

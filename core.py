@@ -1,5 +1,6 @@
 """Lógica do sistema: banco SQLite, importação da planilha do ML, custos com histórico e relatórios."""
 import io
+import json
 import os
 import re
 import sqlite3
@@ -63,7 +64,19 @@ def _schema(pg):
             # detalhes de cada venda cancelada/devolvida consultados no Mercado Livre (tabela nova, só acrescenta)
             f"CREATE TABLE IF NOT EXISTS motivos_ml(conta_id {c}, venda TEXT NOT NULL, categoria TEXT NOT NULL, "
             "detalhe TEXT, fatos TEXT, aberto INTEGER NOT NULL DEFAULT 0, atualizado_em TEXT NOT NULL, "
-            "CONSTRAINT motivos_ml_pkey PRIMARY KEY(conta_id, venda));")
+            "CONSTRAINT motivos_ml_pkey PRIMARY KEY(conta_id, venda));\n"
+            # Product Ads (publicidade do ML): campanhas, anúncios e o gasto real de cada anúncio por dia
+            f"CREATE TABLE IF NOT EXISTS ads_campanhas(conta_id {c}, campanha_id TEXT NOT NULL, nome TEXT, status TEXT, "
+            f"orcamento {real}, acos_alvo {real}, estrategia TEXT, atualizado_em TEXT, "
+            "CONSTRAINT ads_campanhas_pkey PRIMARY KEY(conta_id, campanha_id));\n"
+            f"CREATE TABLE IF NOT EXISTS ads_anuncios(conta_id {c}, item_id TEXT NOT NULL, campanha_id TEXT, titulo TEXT, "
+            f"status TEXT, foto TEXT, preco {real}, atualizado_em TEXT, "
+            "CONSTRAINT ads_anuncios_pkey PRIMARY KEY(conta_id, item_id));\n"
+            f"CREATE TABLE IF NOT EXISTS ads_diario(conta_id {c}, item_id TEXT NOT NULL, dia TEXT NOT NULL, "  # dia = AAAA-MM-DD
+            f"campanha_id TEXT, custo {real} NOT NULL DEFAULT 0, cliques INTEGER NOT NULL DEFAULT 0, "
+            f"impressoes INTEGER NOT NULL DEFAULT 0, unidades INTEGER NOT NULL DEFAULT 0, receita {real} NOT NULL DEFAULT 0, "
+            "unidades_organicas INTEGER NOT NULL DEFAULT 0, "
+            "CONSTRAINT ads_diario_pkey PRIMARY KEY(conta_id, item_id, dia));")
 
 
 TABELAS_DA_CONTA = ("vendas", "custos", "publicidade", "impostos", "config")
@@ -267,7 +280,7 @@ class Banco:
         cx.commit()
 
 
-VERSAO_TABELAS = 7  # aumente sempre que mudar _schema / criar_tabelas
+VERSAO_TABELAS = 8  # aumente sempre que mudar _schema / criar_tabelas
 
 
 def garantir_tabelas(conn):
@@ -787,20 +800,31 @@ def listar_publicidade(conn):
     return conn.df("SELECT id, mes, sku, valor FROM publicidade WHERE conta_id=? ORDER BY mes DESC, sku", (conn.conta,))
 
 
-def publicidade_rateada(pub, v_todos, inicio, fim, freq):
+def publicidade_rateada(pub, v_todos, inicio, fim, freq, ads=None, v_ads=None):
     """Distribui a publicidade por período e por SKU dentro de [inicio, fim].
 
-    O valor de cada mês é espalhado igualmente pelos dias do mês (assim relatórios diários,
-    semanais e períodos quebrados recebem a parte certa). O gasto da conta inteira é dividido
-    entre os SKUs pela receita de cada um no período; se no período não houve venda, fica em
-    SEM_VENDAS. Devolve colunas _p, sku, publicidade.
+    Nos dias em que há gasto real do Product Ads (ads = ler_ads(), sincronizado do Mercado Livre), vale
+    o gasto real de cada anúncio, levado ao SKU pelas vendas de cada variação (ads_por_sku); os lançamentos
+    manuais desses dias são ignorados para não contar duas vezes. Nos outros dias vale o lançamento manual:
+    o valor de cada mês é espalhado igualmente pelos dias do mês (assim relatórios diários, semanais e
+    períodos quebrados recebem a parte certa) e o gasto da conta inteira é dividido entre os SKUs pela
+    receita de cada um no período; se no período não houve venda, fica em SEM_VENDAS.
+    v_ads = vendas usadas para levar o gasto do anúncio às variações (padrão: v_todos).
+    Devolve colunas _p, sku, publicidade.
     """
     vazio = pd.DataFrame(columns=["_p", "sku", "publicidade"])
-    if pub is None or pub.empty:
-        return vazio
     inicio, fim = pd.Timestamp(inicio).normalize(), pd.Timestamp(fim).normalize()
+    cob = ads["cobertura"] if ads else None
+    reais = pd.DataFrame(columns=["dia", "sku", "valor"])
+    if cob:
+        a_dia = ads_por_sku(ads["diario"], v_todos if v_ads is None else v_ads, inicio, fim)
+        if not a_dia.empty:
+            reais = a_dia.groupby(["dia", "sku"], as_index=False)["custo"].sum().rename(columns={"custo": "valor"})
+    coberto = (lambda d: cob["inicio"] <= d.strftime("%Y-%m-%d") <= cob["fim"]) if cob else (lambda d: False)
+    if (pub is None or pub.empty) and reais.empty:
+        return vazio
     dias = []
-    for r in pub.itertuples():
+    for r in (pub.itertuples() if pub is not None else []):
         m0 = pd.Timestamp(f"{r.mes}-01")
         m1 = m0 + pd.offsets.MonthEnd(0)
         a, b = max(m0, inicio), min(m1, fim)
@@ -808,10 +832,12 @@ def publicidade_rateada(pub, v_todos, inicio, fim, freq):
             continue
         por_dia = float(r.valor) / m0.days_in_month
         for d in pd.date_range(a, b, freq="D"):
-            dias.append((d, r.sku or "", por_dia))
-    if not dias:
+            if not coberto(d):
+                dias.append((d, r.sku or "", por_dia))
+    if not dias and reais.empty:
         return vazio
     dd = pd.DataFrame(dias, columns=["dia", "sku", "valor"])
+    dd["dia"] = pd.to_datetime(dd["dia"])
     dd["mes"] = dd["dia"].dt.strftime("%Y-%m")
     conta = dd[dd["sku"] == ""].drop(columns="sku")
     dd = dd[dd["sku"] != ""]
@@ -830,10 +856,161 @@ def publicidade_rateada(pub, v_todos, inicio, fim, freq):
         m["sku"] = m["sku"].fillna(SEM_VENDAS)
         m["valor"] = m["valor"] * m["fatia"].fillna(1.0)
         dd = pd.concat([dd, m[["dia", "sku", "valor", "mes"]]], ignore_index=True)
+    if not reais.empty:
+        dd = reais if dd.empty else pd.concat([dd[["dia", "sku", "valor"]], reais], ignore_index=True)
     if dd.empty:
         return vazio
     dd["_p"] = _periodo(dd["dia"], freq)
     return dd.groupby(["_p", "sku"], as_index=False)["valor"].sum().rename(columns={"valor": "publicidade"})
+
+
+# --------------------------------------------------------------------------- Product Ads (gasto real)
+# Dados sincronizados da API de Product Ads do Mercado Livre (ml_api.sincronizar_ads). A API dá métricas
+# por anúncio (item) e por campanha, não por variação: o gasto de um anúncio com várias variações (SKUs) é
+# dividido pela receita de cada variação no mês (ESTIMATIVA, avisada na tela).
+COLS_ADS_DIARIO = ["item_id", "dia", "campanha_id", "custo", "cliques", "impressoes", "unidades", "receita",
+                   "unidades_organicas"]
+COBERTURA_ADS = "ads_cobertura"  # {"inicio": "AAAA-MM-DD", "fim": ...}: dias com dado real do Product Ads
+
+
+def gravar_ads(conn, campanhas, anuncios, diario, inicio, fim):
+    """Grava o que veio do Product Ads. campanhas/anuncios: listas de dicts (substituem os guardados);
+    diario: lista de dicts com COLS_ADS_DIARIO. Os dias de [inicio, fim] são apagados e regravados
+    (um dia que deixou de ter gasto some). A cobertura passa a incluir [inicio, fim]."""
+    agora = datetime.now().isoformat(timespec="seconds")
+    ini, fi = pd.Timestamp(inicio).strftime("%Y-%m-%d"), pd.Timestamp(fim).strftime("%Y-%m-%d")
+    if campanhas:
+        conn.executemany(
+            "INSERT INTO ads_campanhas(conta_id, campanha_id, nome, status, orcamento, acos_alvo, estrategia, atualizado_em) "
+            "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(conta_id, campanha_id) DO UPDATE SET nome=excluded.nome, "
+            "status=excluded.status, orcamento=excluded.orcamento, acos_alvo=excluded.acos_alvo, "
+            "estrategia=excluded.estrategia, atualizado_em=excluded.atualizado_em",
+            [(conn.conta, str(c["campanha_id"]), c.get("nome"), c.get("status"), c.get("orcamento"),
+              c.get("acos_alvo"), c.get("estrategia"), agora) for c in campanhas])
+    if anuncios:
+        conn.executemany(
+            "INSERT INTO ads_anuncios(conta_id, item_id, campanha_id, titulo, status, foto, preco, atualizado_em) "
+            "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(conta_id, item_id) DO UPDATE SET campanha_id=excluded.campanha_id, "
+            "titulo=excluded.titulo, status=excluded.status, foto=excluded.foto, preco=excluded.preco, "
+            "atualizado_em=excluded.atualizado_em",
+            [(conn.conta, str(a["item_id"]), str(a["campanha_id"]) if a.get("campanha_id") else None, a.get("titulo"),
+              a.get("status"), a.get("foto"), a.get("preco"), agora) for a in anuncios])
+    conn.execute("DELETE FROM ads_diario WHERE conta_id=? AND dia>=? AND dia<=?", (conn.conta, ini, fi))
+    linhas = [(conn.conta, str(d["item_id"]), str(d["dia"])[:10], str(d["campanha_id"]) if d.get("campanha_id") else None,
+               float(d.get("custo") or 0), int(d.get("cliques") or 0), int(d.get("impressoes") or 0),
+               int(d.get("unidades") or 0), float(d.get("receita") or 0), int(d.get("unidades_organicas") or 0))
+              for d in diario if ini <= str(d["dia"])[:10] <= fi]
+    if linhas:
+        conn.executemany(
+            "INSERT INTO ads_diario(conta_id, item_id, dia, campanha_id, custo, cliques, impressoes, unidades, receita, "
+            "unidades_organicas) VALUES(?,?,?,?,?,?,?,?,?,?)", linhas)
+    cob = cobertura_ads(conn)
+    if cob:  # a busca é sempre dos últimos dias até hoje, então a cobertura fica contínua
+        ini, fi = min(ini, cob["inicio"]), max(fi, cob["fim"])
+    conn.commit()
+    gravar_config(conn, COBERTURA_ADS, json.dumps({"inicio": ini, "fim": fi}))
+
+
+def cobertura_ads(conn):
+    c = ler_config(conn, COBERTURA_ADS)
+    return json.loads(c) if c else None
+
+
+def atualizar_campanha_local(conn, campanha_id, **campos):
+    campos = {k: v for k, v in campos.items() if k in ("orcamento", "acos_alvo", "status") and v is not None}
+    if campos:
+        sets = ", ".join(f"{k}=?" for k in campos)
+        conn.execute(f"UPDATE ads_campanhas SET {sets} WHERE conta_id=? AND campanha_id=?",
+                     (*campos.values(), conn.conta, str(campanha_id)))
+        conn.commit()
+
+
+def atualizar_anuncio_local(conn, item_id, status):
+    conn.execute("UPDATE ads_anuncios SET status=? WHERE conta_id=? AND item_id=?", (status, conn.conta, str(item_id)))
+    conn.commit()
+
+
+def ler_ads(conn):
+    """{"campanhas", "anuncios", "diario" (DataFrames), "cobertura"}; cobertura None = nunca sincronizado."""
+    d = conn.df("SELECT item_id, dia, campanha_id, custo, cliques, impressoes, unidades, receita, unidades_organicas "
+                "FROM ads_diario WHERE conta_id=?", (conn.conta,))
+    if not d.empty:
+        d["dia"] = pd.to_datetime(d["dia"])
+    return {"campanhas": conn.df("SELECT campanha_id, nome, status, orcamento, acos_alvo, estrategia, atualizado_em "
+                                 "FROM ads_campanhas WHERE conta_id=?", (conn.conta,)),
+            "anuncios": conn.df("SELECT item_id, campanha_id, titulo, status, foto, preco, atualizado_em "
+                                "FROM ads_anuncios WHERE conta_id=?", (conn.conta,)),
+            "diario": d if not d.empty else pd.DataFrame(columns=COLS_ADS_DIARIO),
+            "cobertura": cobertura_ads(conn)}
+
+
+def _pesos_variacoes(v):
+    """Receita de cada SKU (variação) de cada anúncio, por mês e no histórico todo (vendas efetivas)."""
+    if v is None or v.empty or "anuncio" not in v.columns:
+        vazio = pd.DataFrame(columns=["item_id", "sku", "peso"])
+        return vazio.assign(mes=pd.Series(dtype=str)), vazio
+    ef = v[~v["cancelada"] & v["anuncio"].notna()].assign(item_id=lambda x: x["anuncio"].astype(str))
+    mes = ef.assign(mes=ef["dia"].dt.strftime("%Y-%m")).groupby(["item_id", "mes", "sku"], as_index=False)["receita"].sum()
+    tudo = ef.groupby(["item_id", "sku"], as_index=False)["receita"].sum()
+    # anúncio que só teve venda de valor zero: todas as variações pesam igual
+    for t in (mes, tudo):
+        t["peso"] = t["receita"].clip(lower=0) + 1e-9
+    return mes.drop(columns="receita"), tudo.drop(columns="receita")
+
+
+def ads_por_sku(diario, v, inicio=None, fim=None):
+    """Gasto real de cada anúncio por dia levado aos SKUs (variações). Colunas: dia, item_id, sku, custo,
+    estimado (True quando o anúncio tem mais de uma variação e o gasto foi dividido pela receita de cada uma).
+    Anúncio sem nenhuma venda registrada fica em SEM_VENDAS."""
+    cols = ["dia", "item_id", "sku", "custo", "estimado"]
+    if diario is None or diario.empty:
+        return pd.DataFrame(columns=cols)
+    d = diario
+    if inicio is not None:
+        d = d[(d["dia"] >= pd.Timestamp(inicio)) & (d["dia"] <= pd.Timestamp(fim))]
+    d = d[d["custo"] > 0]
+    if d.empty:
+        return pd.DataFrame(columns=cols)
+    d = d[["dia", "item_id", "custo"]].assign(mes=d["dia"].dt.strftime("%Y-%m"))
+    p_mes, p_tudo = _pesos_variacoes(v)
+    m = d.merge(p_mes, on=["item_id", "mes"], how="left")
+    sem = m[m["sku"].isna()][["dia", "item_id", "custo", "mes"]]
+    m = m[m["sku"].notna()]
+    if not sem.empty:  # anúncio sem venda naquele mês: usa as variações do histórico todo
+        s2 = sem.merge(p_tudo, on="item_id", how="left")
+        s2["sku"] = s2["sku"].fillna(SEM_VENDAS)
+        s2["peso"] = s2["peso"].fillna(1.0)
+        m = pd.concat([m, s2], ignore_index=True)
+    m["n"] = m.groupby(["dia", "item_id"])["sku"].transform("count")
+    m["custo"] = m["custo"] * m["peso"] / m.groupby(["dia", "item_id"])["peso"].transform("sum")
+    m["estimado"] = m["n"] > 1
+    return m[cols].reset_index(drop=True)
+
+
+def acos_equilibrio(v, fim=None, dias=90):
+    """ACOS de equilíbrio por SKU: quanto da receita sobra depois de tarifa, frete, custo vigente e imposto
+    (vendas efetivas com custo nos 'dias' até 'fim'). Acima dele, o anúncio dá prejuízo. Devolve
+    DataFrame sku, receita, sobra, equilibrio (%)."""
+    cols = ["sku", "receita", "sobra", "equilibrio"]
+    if v is None or v.empty:
+        return pd.DataFrame(columns=cols)
+    fim = pd.Timestamp(fim) if fim is not None else v["dia"].max()
+    s = v[~v["cancelada"] & ~v["sem_custo"] & (v["dia"] <= fim) & (v["dia"] > fim - pd.Timedelta(days=dias))]
+    if s.empty:
+        return pd.DataFrame(columns=cols)
+    s = s.assign(sobra=s["total"] - s["custo_total"] - s["imposto"])
+    g = s.groupby("sku", as_index=False).agg(receita=("receita", "sum"), sobra=("sobra", "sum"))
+    g["equilibrio"] = np.where(g["receita"] > 0, g["sobra"] / g["receita"].where(g["receita"] > 0, 1) * 100, np.nan)
+    return g[cols]
+
+
+def acos_equilibrio_simples(preco, custo, comissao=0.0, frete=0.0, imposto=0.0, extra=0.0):
+    """Calculadora: % do preço que sobra depois de tarifa (% do preço), frete (R$/un), custo, imposto (%) e
+    embalagem/outros (R$/un). É o ACOS máximo antes do prejuízo. None se o preço for zero."""
+    if not preco:
+        return None
+    sobra = preco - preco * comissao / 100 - frete - custo - extra - preco * imposto / 100
+    return sobra / preco * 100
 
 
 # --------------------------------------------------------------------------- relatórios

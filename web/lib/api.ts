@@ -99,6 +99,12 @@ export const api = {
   salvarPublicidade: (d: { mes: string; sku: string; valor: number }) =>
     pedir<Ok>("/api/publicidade", { method: "POST", body: JSON.stringify(d) }),
   apagarPublicidade: (id: number) => pedir<Ok>(`/api/publicidade/${id}`, { method: "DELETE" }),
+  ads: (p: { inicio: string; fim: string }) => pedir<PainelAds>(`/api/publicidade/ads?${qs(p)}`),
+  adsBuscar: () => pedir<{ campanhas: number; anuncios: number; gasto: number; inicio: string; fim: string }>("/api/publicidade/ads/buscar", { method: "POST" }),
+  adsCampanha: (id: string, d: { orcamento?: number; acos_alvo?: number; status?: "active" | "paused" }) =>
+    pedir<Ok>(`/api/publicidade/ads/campanhas/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(d) }),
+  adsAnuncio: (id: string, status: "active" | "paused") =>
+    pedir<Ok>(`/api/publicidade/ads/anuncios/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ status }) }),
 
   // vendas
   vendas: (p: { inicio: string; fim: string; filtro: string; busca?: string }) => pedir<Vendas>(`/api/vendas?${qs(p)}`),
@@ -194,6 +200,7 @@ export type CalcBase = {
   nome: string | null;
   aliquota: number;
   tacos: number;
+  custo_atual?: number | null;
   historico: {
     vendas: number;
     unidades: number;
@@ -239,6 +246,93 @@ export type Publicidade = {
   meses: string[];
   por_mes: { mes: string; total: number; receita: number | null; tacos: number | null }[];
   skus: { sku: string; nome: string | null }[];
+};
+
+export type SituacaoAds = "saudavel" | "acos_alto" | "sem_vendas" | "parado";
+
+export type AnuncioAds = {
+  item_id: string;
+  titulo: string | null;
+  foto: string | null;
+  status: string | null;
+  campanha_id: string | null;
+  campanha: string | null;
+  skus: string[];
+  gasto: number;
+  cliques: number;
+  impressoes: number;
+  unidades: number;
+  receita: number;
+  acos: number | null;
+  acos_equilibrio: number | null;
+  acos_alvo: number | null;
+  situacao: SituacaoAds;
+  parou_de_vender: boolean;
+};
+
+export type CampanhaAds = {
+  campanha_id: string;
+  nome: string;
+  status: string | null;
+  orcamento: number | null;
+  acos_alvo: number | null;
+  estrategia: string | null;
+  gasto: number;
+  cliques: number;
+  unidades: number;
+  receita: number;
+  acos: number | null;
+  anuncios: number;
+  dias_no_limite: number;
+  gasto_ultimo_dia: number | null;
+  estourando: boolean;
+};
+
+export type VariacaoAds = {
+  item_id: string;
+  sku: string;
+  nome: string | null;
+  variacao: string | null;
+  gasto: number;
+  estimado: boolean;
+  receita: number;
+  unidades: number;
+  tacos: number | null;
+  acos_equilibrio: number | null;
+};
+
+type ItemAlerta = { item_id: string; titulo: string | null; gasto?: number; acos?: number | null; acos_equilibrio?: number | null };
+export type AlertaAds =
+  | { tipo: "orcamento"; nivel: string; campanha_id: string; nome: string; orcamento: number; gasto_ultimo_dia: number; dias_no_limite: number }
+  | { tipo: "acos_alto"; nivel: string; quantidade: number; itens: ItemAlerta[] }
+  | { tipo: "sem_vendas"; nivel: string; quantidade: number; gasto: number; itens: ItemAlerta[] }
+  | { tipo: "parou_de_vender"; nivel: string; quantidade: number; dias: number; itens: ItemAlerta[] };
+
+export type PainelAds = {
+  periodo: { inicio: string; fim: string };
+  integracao: { configurado: boolean; conectado: boolean; ultima_busca: string | null };
+  cobertura: { inicio: string; fim: string } | null;
+  skus: { sku: string; nome: string | null }[];
+  tem_dados: boolean;
+  cartoes: {
+    gasto: number;
+    acos: number | null;
+    roas: number | null;
+    tacos: number | null;
+    receita_total: number;
+    receita_ads: number | null;
+    unidades_ads?: number;
+    cliques?: number;
+    impressoes?: number;
+    gasto_manual?: number;
+    fonte: "ml" | "manual";
+  };
+  alertas: AlertaAds[];
+  origem: { unidades_ads: number; unidades_organicas: number; unidades_total: number; receita_ads: number; receita_organica: number } | null;
+  campanhas: CampanhaAds[];
+  anuncios: AnuncioAds[];
+  variacoes: VariacaoAds[];
+  variacoes_estimadas?: boolean;
 };
 
 export type LinhaVenda = {
