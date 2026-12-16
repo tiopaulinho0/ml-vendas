@@ -571,18 +571,38 @@ def anunciante(conn, cli):
     return a["advertiser_id"]
 
 
-def _paginas(cli, caminho, params, headers=V2, limite=50, max_paginas=400):
-    """Todos os 'results' de uma lista paginada do Product Ads."""
-    out, offset = [], 0
-    for _ in range(max_paginas):
+MAX_RESULTADOS = 10000  # o ML recusa limit + offset acima de 10.000
+
+
+def _paginas(cli, caminho, params, headers=V2, limite=50):
+    """Todos os 'results' de uma lista paginada do Product Ads (no máximo 10.000, limite do ML). Para se a
+    página vier repetida (o ML ignorou o offset) ou vazia."""
+    out, offset, vistos = [], 0, set()
+    while offset + limite <= MAX_RESULTADOS:
         r = cli.get(caminho, {**params, "limit": limite, "offset": offset}, headers=headers)
         res = r.get("results") or []
+        chaves = {json.dumps(x, sort_keys=True, default=str) for x in res}
+        novos = chaves - vistos
+        if not novos:
+            break
+        vistos |= chaves
         out += res
         total = (r.get("paging") or {}).get("total")
         offset += limite
-        if not res or len(res) < limite or (total is not None and offset >= total):
+        if len(res) < limite or (total is not None and offset >= total):
             break
     return out
+
+
+def _paginas_filtro(cli, caminho, params, filtro):
+    """Como _paginas, mas tenta antes com um filtro (ex.: só anúncios ativos e pausados); se o ML recusar o
+    filtro (erro 400), busca sem ele."""
+    try:
+        return _paginas(cli, caminho, {**params, **filtro})
+    except ErroML as e:
+        if e.status != 400:
+            raise
+        return _paginas(cli, caminho, params)
 
 
 def _f(x):
@@ -626,7 +646,8 @@ def sincronizar_ads(conn, cfg, inicio, fim, progresso=None, cli=None, hoje=None)
         progresso(f"Product Ads: {len(campanhas)} campanha(s)")
     caminho_ads = []
     ads = _tentar(conn, LEITURA, "anuncios",
-                  lambda c: caminho_ads.append(c) or _paginas(cli, c, {**datas, "metrics": METRICAS_ADS}), adv=adv)
+                  lambda c: caminho_ads.append(c) or _paginas_filtro(cli, c, {**datas, "metrics": METRICAS_ADS},
+                                                                     {"filters[statuses]": "active,paused"}), adv=adv)
     caminho_ads = caminho_ads[-1]
     anuncios = [{"item_id": str(a.get("item_id") or a.get("id")),
                  "campanha_id": str(a["campaign_id"]) if a.get("campaign_id") else None,
@@ -634,6 +655,8 @@ def sincronizar_ads(conn, cfg, inicio, fim, progresso=None, cli=None, hoje=None)
                  "foto": (a.get("thumbnail") or "").replace("http://", "https://", 1) or None,
                  "_custo": _f((a.get("metrics") or {}).get("cost"))}
                 for a in ads if a.get("item_id") or a.get("id")]
+    # anúncios fora de campanha e sem gasto não interessam (a conta pode ter milhares de anúncios)
+    anuncios = list({a["item_id"]: a for a in anuncios if a["campanha_id"] or a["_custo"] > 0}.values())
     if progresso:
         progresso(f"Product Ads: {len(anuncios)} anúncio(s)")
     diario = []

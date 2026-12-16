@@ -288,3 +288,22 @@ def test_arquivar_lancamentos_manuais_guarda_copia(amb):
     out = cli.get("/api/resumo", params={"inicio": "2026-10-01", "fim": "2026-10-31"}, headers=h).json()
     assert out["totais"]["publicidade"] == 0
     assert cli.get("/api/resumo", params=NOV, headers=h).json()["totais"]["publicidade"] == pytest.approx(68.0)
+
+
+def test_paginacao_respeita_limite_do_ml():
+    """O ML recusa limit + offset > 10.000 e às vezes ignora o offset: a paginação para nos dois casos."""
+    import ml_api
+
+    class Sempre50:
+        chamadas = []
+
+        def get(self, caminho, params=None, headers=None):
+            self.chamadas.append(params["offset"])
+            assert params["offset"] + params["limit"] <= 10000
+            base = params["offset"] if caminho == "/muda" else 0  # "/igual" ignora o offset
+            return {"paging": {"total": 999999}, "results": [{"item_id": f"MLB{base + i}"} for i in range(50)]}
+
+    c = Sempre50()
+    assert len(ml_api._paginas(c, "/igual", {})) == 50 and c.chamadas == [0, 50]
+    c.chamadas.clear()
+    assert len(ml_api._paginas(c, "/muda", {})) == 10000
